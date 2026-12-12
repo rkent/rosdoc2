@@ -82,6 +82,12 @@ settings: {
     ## that contain CMinx-style doc comments (`#[[[ ... #]]`). This is most useful for
     ## packages that are primarily CMake extensions. Requires the `CMinx` python package.
     # use_cminx: false,
+
+    ## This setting, if true, renders the package's NoDL documents (the '*.nodl.yaml' files
+    ## that describe each node's parameters, topics, services, and actions) into a
+    ## 'Node Interfaces' section. It has no effect if the package has no NoDL documents.
+    ## Requires the `nodl_schema` python module from the ROS `nodl_schema` package.
+    # use_nodl: true,
 }
 builders:
     ## Each stanza represents a separate build step, performed by a specific 'builder'.
@@ -114,12 +120,21 @@ builders:
         ## file name (relative to the package.xml directory) of a CMinx settings file
         # cminx_settings_file: null,
       }
+    - nodl: {
+        ## This builder only runs if the setting 'use_nodl' is true.
+        # name: 'full_package Node Interfaces',
+        # output_dir: 'generated/nodl',
+        ## directory (relative to the package.xml directory) containing NoDL documents
+        # nodl_input_dir: 'nodl',
+      }
     - sphinx: {
         # name: 'full_package',
         ## This path is relative to output staging.
         # doxygen_xml_directory: 'generated/doxygen/xml',
         ## This path is relative to output staging.
         # cminx_rst_directory: 'generated/cminx',
+        ## This path is relative to output staging.
+        # nodl_rst_directory: 'generated/nodl',
         # output_dir: '',
         ## If sphinx_sourcedir is specified and not null, then the documentation in that folder
         ## (specified relative to the package.xml directory) will replace rosdoc2's normal output.
@@ -180,3 +195,61 @@ settings: {
 By default, rosdoc2 recursively documents all `.cmake` files in the `cmake` directory of the package, and adds a "CMake API" entry to the package's documentation. If your `rosdoc2.yaml` does not list a `cminx` builder, one is added automatically before the `sphinx` builder. Add a `cminx` builder stanza only to change its options, such as `cminx_input_dir`.
 
 CMinx is installed as a dependency of rosdoc2. If `use_cminx` is true but the `cminx` executable cannot be found, rosdoc2 prints a warning and builds the rest of the documentation without the CMake API.
+
+### Documenting node interfaces with NoDL
+
+[NoDL](https://github.com/ros-tooling/nodl) (Node Interface Definition Language) documents describe the ROS interface of a node: its parameters, publishers, subscriptions, service servers and clients, and action servers and clients. If a package has NoDL documents, rosdoc2 adds a "Node Interfaces" section to the package's documentation, with no configuration needed.
+
+Place the documents in a `nodl` directory next to `package.xml`, one file per node, named `<node>.nodl.yaml`. These are usually the same files the package registers with `ament_nodl_register`:
+
+```
+my_package/
+  package.xml
+  CMakeLists.txt
+  nodl/
+    talker.nodl.yaml
+    listener.nodl.yaml
+```
+
+rosdoc2 finds every `*.nodl.yaml` (also `*.nodl.yml` and `*.nodl.json`) file under `nodl`, including in subdirectories. The "Node Interfaces" page lists the nodes, and they are also listed under it on the package's main page. Each node gets its own page, titled with the file name without the `.nodl.yaml` suffix, showing:
+
+- the node's `description`, one paragraph per blank-line-separated block,
+- a note naming the documents it includes, if any,
+- a table for each part of the interface that has entries: Parameters, Publishers, Subscriptions, Service Servers, Service Clients, Action Servers, and Action Clients.
+
+Parameter defaults are shown as YAML values, and parameter validators as sentences such as "must be greater than 0.0". QoS profiles are summarized in one line naming only the policies that differ from the system default, for example `KEEP_LAST(10), RELIABLE`. A table column that no entry fills in, such as QoS for services that declare none, is left out.
+
+Descriptions are plain text, since other NoDL tools display them too. rosdoc2 does not interpret any markup in them.
+
+Includes are merged, so each page shows the node's whole interface. rosdoc2 reads documents from the package source, since the package itself is not installed when its documentation is built. An included `local://` document is read relative to the including document, so it can be anywhere in the package; put shared fragments outside the `nodl` directory if they should not get a page of their own. An included `nodl://<package>/<name>` document is found in the ament index, so that package must be installed.
+
+#### Requirements
+
+Documents are loaded and validated with the `nodl_schema` python module, from the ROS `nodl_schema` package. It is not installed with rosdoc2. A package that uses `ament_nodl` already depends on it (through `ros2nodl`), and so it is installed with the package's dependencies, as on the ROS buildfarm. To build locally, install it (for example `apt install ros-<distro>-nodl-schema`) and source your ROS environment before running rosdoc2.
+
+If the package has NoDL documents but `nodl_schema` cannot be imported, rosdoc2 prints a warning and builds the rest of the documentation without node interfaces. A document that cannot be loaded or validated is skipped with a warning naming the problem, and the other documents are still documented.
+
+#### Options
+
+To not document a package's NoDL documents, set `use_nodl` to false in `rosdoc2.yaml`:
+
+```yaml
+settings: {
+    use_nodl: false,
+}
+```
+
+Do this if, for example, your own documentation already renders the documents with the `nodl-node` directive of the `nodl_docgen` Sphinx extension, so that the nodes are not documented twice.
+
+To read the documents from a directory other than `nodl`, add a `nodl` builder stanza with `nodl_input_dir`, relative to the `package.xml` directory. Like the `cminx` builder, a `nodl` builder is added automatically before the `sphinx` builder if your `rosdoc2.yaml` does not list one:
+
+```yaml
+builders:
+    - nodl: {
+        nodl_input_dir: 'interfaces',
+      }
+    - sphinx: {
+      }
+```
+
+If you provide your own `index.rst.jinja`, the variable `has_nodl` is true when node interface documentation was generated. Link to it as `node_interfaces/index`.

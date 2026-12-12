@@ -108,6 +108,7 @@ Additionally, the tool aims to enable a few features:
 - support C++ API documentation extraction via Doxygen
 - support Python API documentation extraction via Sphinx
 - support CMake API documentation extraction via CMinx (opt-in with the `use_cminx` setting)
+- support node interface documentation from [NoDL](https://github.com/ros-tooling/nodl) documents in the package's `nodl` directory
 - support free form documentation (prose, tutorial, concept pages, etc) via Sphinx
 - support cross-language API cross-referencing via Sphinx using Breathe
 - support cross-package documentation cross-referencing between packages via Sphinx
