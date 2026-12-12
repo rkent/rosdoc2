@@ -192,11 +192,9 @@ def test_builds_pages(tmp_path, caplog):
     assert 'KEEP\\_LAST\\(7\\)\\, RELIABLE' in talker  # QoS summary
 
     index = (pathlib.Path(output_dir) / 'index.rst').read_text()
-    assert ':doc:`talker`' in index
-    assert ':doc:`sub/listener`' in index
+    assert '   talker\n' in index
+    assert '   sub/listener\n' in index
     assert 'broken' not in index
-    assert 'Publishes chatter\\.' in index
-    assert 'Once per second' not in index
 
 
 @needs_nodl_schema

@@ -155,8 +155,8 @@ def test_full_package(module_dir):
         includes.append('node interfaces')
         links_exist.append('node_interfaces/index.html')
         fragments.extend([
-            ('node_interfaces/index.html',
-             'the node of full_package, documented from a nodl document.'),
+            ('node_interfaces/index.html', 'full_node'),
+            ('index.html', 'full_node'),  # listed under node interfaces on the main page
             ('node_interfaces/full_node.html', 'verbose'),
         ])
     do_test_package(PKG_NAME, module_dir,
@@ -609,9 +609,10 @@ def test_nodl_package(module_dir, caplog):
     ]
     driver = 'node_interfaces/robot_driver.html'
     fragments = [
-        # The index lists each node with the first paragraph of its description.
-        ('node_interfaces/index.html', 'drives the nodl_package robot from velocity commands.'),
-        ('node_interfaces/index.html', 'records odometry to a file.'),
+        # The index and the package's main page list each node.
+        ('node_interfaces/index.html', 'robot_driver'),
+        ('node_interfaces/index.html', 'recorder'),
+        ('index.html', 'robot_driver'),
         # Text from NoDL documents is not interpreted as rst.
         (driver, '*not emphasis*, `not code`'),
         (driver, 'a__b, and |not a substitution|'),

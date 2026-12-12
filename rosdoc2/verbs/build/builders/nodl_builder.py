@@ -163,10 +163,10 @@ class NodlBuilder(Builder):
             return None
 
         output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
-        nodes = []
+        docnames = []
         for rel_path in nodl_files:
             docname = rel_path[:-len(nodl_suffix(rel_path))]
-            if any(docname == existing for existing, _ in nodes):
+            if docname in docnames:
                 logger.warning(f"Skipping NoDL document '{rel_path}', since another document "
                                f"in '{input_dir}' has the same name.")
                 continue
@@ -187,15 +187,15 @@ class NodlBuilder(Builder):
             os.makedirs(os.path.dirname(page_path), exist_ok=True)
             with open(page_path, 'w') as f:
                 f.write(page)
-            nodes.append((docname, summary))
+            docnames.append(docname)
 
-        if not nodes:
+        if not docnames:
             logger.warning('None of the NoDL documents could be loaded, so node interface '
                            'documentation will not be generated.')
             return None
 
         with open(os.path.join(output_dir, 'index.rst'), 'w') as f:
-            f.write(render_index(NODL_INDEX_TITLE, nodes))
-        logger.info(f'Generated node interface documentation for {len(nodes)} NoDL documents '
+            f.write(render_index(NODL_INDEX_TITLE, docnames))
+        logger.info(f'Generated node interface documentation for {len(docnames)} NoDL documents '
                     f"in '{output_dir}'")
         return output_dir
