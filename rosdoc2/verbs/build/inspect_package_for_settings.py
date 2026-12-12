@@ -164,6 +164,8 @@ builders:
         # doxygen_xml_directory: 'generated/doxygen/xml',
         ## This path is relative to output staging.
         # cminx_rst_directory: 'generated/cminx',
+        ## This path is relative to output staging.
+        # nodl_rst_directory: 'generated/nodl',
         # output_dir: '',
         ## If sphinx_sourcedir is specified and not null, then the documentation in that folder
         ## (specified relative to the package.xml directory) will replace rosdoc2's normal output.

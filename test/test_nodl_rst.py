@@ -131,6 +131,14 @@ def test_golden_page():
 talker
 ======
 
+.. raw:: html
+
+   <style>
+     .wy-table-responsive table.nodl-table td,
+     .wy-table-responsive table.nodl-table th { white-space: normal; }
+     .wy-table-responsive table.nodl-table td:first-child { white-space: nowrap; }
+   </style>
+
 Publishes things\\.
 
 More detail\\.
@@ -146,6 +154,7 @@ Parameters
 
 .. list-table::
    :header-rows: 1
+   :class: nodl-table
 
    * - Name
      - Type
@@ -170,6 +179,7 @@ Publishers
 
 .. list-table::
    :header-rows: 1
+   :class: nodl-table
 
    * - Name
      - Type
@@ -183,6 +193,7 @@ Action Servers
 
 .. list-table::
    :header-rows: 1
+   :class: nodl-table
 
    * - Name
      - Type
@@ -227,8 +238,17 @@ def test_index():
 Node Interfaces
 ===============
 
+.. raw:: html
+
+   <style>
+     .wy-table-responsive table.nodl-table td,
+     .wy-table-responsive table.nodl-table th { white-space: normal; }
+     .wy-table-responsive table.nodl-table td:first-child { white-space: nowrap; }
+   </style>
+
 .. list-table::
    :header-rows: 1
+   :class: nodl-table
 
    * - Node
      - Description
