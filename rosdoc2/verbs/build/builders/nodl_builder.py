@@ -12,16 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import importlib.util
 import logging
 import os
+import pathlib
 
 from ..builder import Builder
+from ..nodl.rst import render_index, render_node_page
 
 logger = logging.getLogger('rosdoc2')
 
 # Suffixes of NoDL document files. ament_nodl installs documents as '.nodl.yaml'.
 NODL_SUFFIXES = ('.nodl.yaml', '.nodl.yml', '.nodl.json')
+
+NODL_INDEX_TITLE = 'Node Interfaces'
 
 
 def find_nodl_files(input_dir):
@@ -41,6 +44,14 @@ def find_nodl_files(input_dir):
     return sorted(nodl_files)
 
 
+def nodl_suffix(path):
+    """Return the NoDL suffix of path, as written, or '' if it has none."""
+    for suffix in NODL_SUFFIXES:
+        if path.lower().endswith(suffix):
+            return path[-len(suffix):]
+    return ''
+
+
 def nodl_title(rel_path):
     """
     Return the default title of a NoDL document: its file name without the NoDL suffix.
@@ -49,10 +60,24 @@ def nodl_title(rel_path):
     files are conventionally named the same way, so this is usually the resource name.
     """
     name = os.path.basename(rel_path)
-    for suffix in NODL_SUFFIXES:
-        if name.lower().endswith(suffix):
-            return name[:-len(suffix)]
-    return name
+    return name[:len(name) - len(nodl_suffix(name))]
+
+
+def describe_error(error):
+    """
+    Describe an error loading a NoDL document in one line, if possible.
+
+    The str() of a jsonschema ValidationError includes the failing part of the schema and of the
+    document, which is too long for a log message, so use only its message and location.
+    """
+    message = getattr(error, 'message', None)
+    if isinstance(message, str):
+        location = getattr(error, 'json_path', None)
+        if location:
+            message += f' (at {location})'
+    else:
+        message = str(error)
+    return f'{type(error).__name__}: {message}'
 
 
 class NodlBuilder(Builder):
@@ -125,13 +150,52 @@ class NodlBuilder(Builder):
 
         # nodl_schema is a ROS package, not available from PyPI, so it is not a hard
         # dependency of rosdoc2. Packages that register NoDL documents with ament_nodl have it
-        # installed through ament_nodl's dependencies.
-        if importlib.util.find_spec('nodl_schema') is None:
+        # installed through ament_nodl's dependencies. It needs a sourced ROS environment.
+        try:
+            from nodl_schema import load_nodl_with_doc_tree
+
+            from ..nodl.summarize import summarize_tree
+        except ImportError as e:
             logger.warning(
-                'The package has NoDL documents, but the python module nodl_schema was not '
-                'found. Install it (ros-<distro>-nodl-schema) and source the ROS environment. '
-                'Node interface documentation will not be generated.')
+                'The package has NoDL documents, but the python module nodl_schema could not be '
+                f'imported ({e}). Install it (ros-<distro>-nodl-schema) and source the ROS '
+                'environment. Node interface documentation will not be generated.')
             return None
 
-        # TODO: render the documents into rst under doc_build_folder, and return that directory.
-        return None
+        output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
+        nodes = []
+        for rel_path in nodl_files:
+            docname = rel_path[:-len(nodl_suffix(rel_path))]
+            if any(docname == existing for existing, _ in nodes):
+                logger.warning(f"Skipping NoDL document '{rel_path}', since another document "
+                               f"in '{input_dir}' has the same name.")
+                continue
+            source = os.path.join(input_dir, rel_path)
+            try:
+                _, tree = load_nodl_with_doc_tree(pathlib.Path(source))
+                summary = summarize_tree(tree)
+            except Exception as e:  # noqa: B902
+                # nodl_schema raises a variety of exceptions for invalid documents. One bad
+                # document should not prevent documenting the others, or the rest of the package.
+                logger.warning(f"Unable to load NoDL document '{source}', so it will not be "
+                               f'documented: {describe_error(e)}')
+                continue
+            page = render_node_page(
+                nodl_title(rel_path), summary,
+                source=os.path.join(self.nodl_input_dir, rel_path).replace(os.sep, '/'))
+            page_path = os.path.join(output_dir, docname + '.rst')
+            os.makedirs(os.path.dirname(page_path), exist_ok=True)
+            with open(page_path, 'w') as f:
+                f.write(page)
+            nodes.append((docname, summary))
+
+        if not nodes:
+            logger.warning('None of the NoDL documents could be loaded, so node interface '
+                           'documentation will not be generated.')
+            return None
+
+        with open(os.path.join(output_dir, 'index.rst'), 'w') as f:
+            f.write(render_index(NODL_INDEX_TITLE, nodes))
+        logger.info(f'Generated node interface documentation for {len(nodes)} NoDL documents '
+                    f"in '{output_dir}'")
+        return output_dir
