@@ -1,0 +1,56 @@
+nodl_version: 2
+description: |-
+  Drives the nodl_package robot from velocity commands.
+
+  This text has characters that rst would treat as markup: *not emphasis*, `not code`,
+  a__b, and |not a substitution|.
+include:
+- ref: local://../nodl_fragments/common.nodl.yaml
+parameters:
+  wheel_radius:
+    type: double
+    default_value: 0.05
+    description: Radius of the drive wheels, in meters.
+    validation:
+      gt: [0.0]
+  drive_mode:
+    type: string
+    default_value: differential
+    description: Kinematic model of the drive.
+    validation:
+      one_of: [[differential, ackermann]]
+  serial_port:
+    type: string
+    read_only: true
+    description: Serial device of the motor controller. It has no default, so it must be set.
+    additional_constraints: Must name a device that exists when the node starts.
+publishers:
+- name: /odom
+  type: nav_msgs/msg/Odometry
+  description: Odometry computed from the wheel encoders.
+  qos:
+    history: KEEP_LAST
+    depth: 10
+    reliability: RELIABLE
+subscriptions:
+- name: /cmd_vel
+  type: geometry_msgs/msg/Twist
+  description: Velocity commands.
+  qos:
+    history: KEEP_LAST
+    depth: 1
+    reliability: BEST_EFFORT
+service_servers:
+- name: ~/reset_odometry
+  type: std_srvs/srv/Trigger
+  description: Resets the odometry to the origin.
+service_clients:
+- name: /motor_controller/enable
+  type: std_srvs/srv/SetBool
+action_servers:
+- name: ~/dock
+  type: nav2_msgs/action/DockRobot
+  description: Drives onto the charging dock.
+action_clients:
+- name: /navigate_to_pose
+  type: nav2_msgs/action/NavigateToPose

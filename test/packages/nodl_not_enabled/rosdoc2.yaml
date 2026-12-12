@@ -1,0 +1,13 @@
+## This 'attic section' self-documents this file's type and version.
+type: 'rosdoc2 config'
+version: 1
+
+---
+
+settings: {
+    ## Do not document the NoDL documents in nodl/.
+    use_nodl: false,
+}
+builders:
+    - sphinx: {
+      }

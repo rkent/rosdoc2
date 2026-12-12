@@ -27,6 +27,14 @@ from .utils import do_test_full_package, do_test_package, htmlParser
 logger = logging.getLogger('rosdoc2.test.builder')
 DATAPATH = pathlib.Path('test/packages')
 
+# NoDL documents are only rendered if nodl_schema, a ROS package that needs a sourced ROS
+# environment, can be imported. Tests of NoDL output check for either case.
+try:
+    import nodl_schema  # noqa: F401
+    HAVE_NODL_SCHEMA = True
+except ImportError:
+    HAVE_NODL_SCHEMA = False
+
 
 @pytest.fixture(scope='module')
 def module_dir(tmp_path_factory):
@@ -142,6 +150,15 @@ def test_full_package(module_dir):
         ('cmake_api/full_package_configure_node.html',
          'full_package_default_rate'),  # documented variable
     ]
+    # full_package also has a NoDL document, documented by default.
+    if HAVE_NODL_SCHEMA:
+        includes.append('node interfaces')
+        links_exist.append('node_interfaces/index.html')
+        fragments.extend([
+            ('node_interfaces/index.html',
+             'the node of full_package, documented from a nodl document.'),
+            ('node_interfaces/full_node.html', 'verbose'),
+        ])
     do_test_package(PKG_NAME, module_dir,
                     includes=includes,
                     links_exist=links_exist,
@@ -556,3 +573,84 @@ def test_cminx_not_enabled(module_dir):
     do_test_package(PKG_NAME, module_dir,
                     excludes=excludes,
                     file_excludes=file_excludes)
+
+
+def test_nodl_package(module_dir, caplog):
+    """Test a package with nodes described by NoDL documents, using the default config."""
+    PKG_NAME = 'nodl_package'
+
+    with caplog.at_level(logging.WARNING, logger='rosdoc2'):
+        do_build_package(DATAPATH / PKG_NAME, module_dir)
+
+    if not HAVE_NODL_SCHEMA:
+        assert 'nodl_schema could not be imported' in caplog.text
+        do_test_package(PKG_NAME, module_dir,
+                        excludes=['node interfaces'],
+                        file_excludes=['node_interfaces/index.html'])
+        return
+
+    # broken.nodl.yaml is invalid, so it is skipped with a warning.
+    assert "Unable to load NoDL document '" in caplog.text
+    assert 'broken.nodl.yaml' in caplog.text
+
+    includes = [
+        'node interfaces',  # toc entry from index.rst
+    ]
+    file_includes = [
+        'node_interfaces/robot_driver.html',
+        'node_interfaces/tools/recorder.html',  # documents in subdirectories are found
+    ]
+    file_excludes = [
+        'node_interfaces/broken.html',
+        'node_interfaces/common.html',  # an included document, outside of nodl/
+    ]
+    links_exist = [
+        'node_interfaces/index.html',
+    ]
+    driver = 'node_interfaces/robot_driver.html'
+    fragments = [
+        # The index lists each node with the first paragraph of its description.
+        ('node_interfaces/index.html', 'drives the nodl_package robot from velocity commands.'),
+        ('node_interfaces/index.html', 'records odometry to a file.'),
+        # Text from NoDL documents is not interpreted as rst.
+        (driver, '*not emphasis*, `not code`'),
+        (driver, 'a__b, and |not a substitution|'),
+        # Parameters, with defaults, validators as sentences, and prose constraints.
+        (driver, 'wheel_radius'),
+        (driver, '0.05'),
+        (driver, 'must be greater than 0.0'),
+        (driver, 'must be one of [differential, ackermann]'),
+        (driver, 'must name a device that exists when the node starts.'),
+        # Each category of the interface, with QoS summaries.
+        (driver, 'keep_last(10), reliable'),
+        (driver, 'keep_last(1), best_effort'),
+        (driver, 'service servers'),
+        (driver, '~/reset_odometry'),
+        (driver, 'service clients'),
+        (driver, '/motor_controller/enable'),
+        (driver, 'action servers'),
+        (driver, 'nav2_msgs/action/dockrobot'),
+        (driver, 'action clients'),
+        (driver, '/navigate_to_pose'),
+        # The included document is named, and merged into the interface.
+        (driver, 'local://../nodl_fragments/common.nodl.yaml'),
+        (driver, 'diagnostics_period'),
+        (driver, '/diagnostics'),
+    ]
+    do_test_package(PKG_NAME, module_dir,
+                    includes=includes,
+                    file_includes=file_includes,
+                    file_excludes=file_excludes,
+                    links_exist=links_exist,
+                    fragments=fragments)
+
+
+def test_nodl_not_enabled(module_dir):
+    """Test that NoDL documents are not documented if use_nodl is false."""
+    PKG_NAME = 'nodl_not_enabled'
+
+    do_build_package(DATAPATH / PKG_NAME, module_dir)
+
+    do_test_package(PKG_NAME, module_dir,
+                    excludes=['node interfaces'],
+                    file_excludes=['node_interfaces/index.html'])

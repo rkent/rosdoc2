@@ -1,0 +1,7 @@
+nodl_version: 2
+description: The node of full_package, documented from a NoDL document.
+parameters:
+  verbose:
+    type: bool
+    default_value: false
+    description: Log each message.
