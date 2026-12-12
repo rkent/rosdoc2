@@ -25,32 +25,37 @@ from .parse_rosdoc2_yaml import parse_rosdoc2_yaml
 logger = logging.getLogger('rosdoc2')
 
 
-def order_cminx_builders(builders_list, use_cminx):
+def order_pre_sphinx_builders(builders_list, enabled):
     """
-    Ensure any cminx builders run before the first sphinx builder, which uses their output.
+    Ensure builders whose output the sphinx builder uses run before the first sphinx builder.
 
-    If use_cminx is true and no cminx builder is configured, a default one is added.
-
+    :param builders_list: builder entries, each a single item dict of {builder_name: settings}
+    :param enabled: dict of {builder_name: bool} for the builders that generate rst used by
+        sphinx (for example cminx and nodl). If a builder is enabled and not configured, a
+        default entry is added for it.
     :return: the reordered list of builder entries
     """
     def builder_name(builder):
         return next(iter(builder))
 
-    cminx_builders = [b for b in builders_list if builder_name(b) == 'cminx']
-    if use_cminx and not cminx_builders:
-        cminx_builders = [{'cminx': {}}]
-    other_builders = [b for b in builders_list if builder_name(b) != 'cminx']
+    pre_sphinx_builders = [b for b in builders_list if builder_name(b) in enabled]
+    configured = {builder_name(b) for b in pre_sphinx_builders}
+    for name, is_enabled in enabled.items():
+        if is_enabled and name not in configured:
+            pre_sphinx_builders.append({name: {}})
+    other_builders = [b for b in builders_list if builder_name(b) not in enabled]
     sphinx_indices = [i for i, b in enumerate(other_builders) if builder_name(b) == 'sphinx']
     if not sphinx_indices:
-        return other_builders + cminx_builders
+        return other_builders + pre_sphinx_builders
 
     first_sphinx = sphinx_indices[0]
     original_first_sphinx = next(
         i for i, b in enumerate(builders_list) if builder_name(b) == 'sphinx')
-    if any(builder_name(b) == 'cminx' for b in builders_list[original_first_sphinx:]):
-        logger.warning('rosdoc2.yaml lists a cminx builder after the sphinx builder, which '
-                       'uses its output. Moving the cminx builder before sphinx.')
-    return other_builders[:first_sphinx] + cminx_builders + other_builders[first_sphinx:]
+    for name in sorted({builder_name(b) for b in builders_list[original_first_sphinx:]
+                        if builder_name(b) in enabled}):
+        logger.warning(f'rosdoc2.yaml lists a {name} builder after the sphinx builder, which '
+                       f'uses its output. Moving the {name} builder before sphinx.')
+    return other_builders[:first_sphinx] + pre_sphinx_builders + other_builders[first_sphinx:]
 
 
 DEFAULT_ROSDOC_CONFIG_FILE = """\
@@ -108,6 +113,12 @@ settings: {{
     ## that contain CMinx-style doc comments (`#[[[ ... #]]`). This is most useful for
     ## packages that are primarily CMake extensions. Requires the `CMinx` python package.
     # use_cminx: false,
+
+    ## This setting, if true, renders the package's NoDL documents (the '*.nodl.yaml' files
+    ## that describe each node's parameters, topics, services, and actions) into a
+    ## 'Node Interfaces' section. It has no effect if the package has no NoDL documents.
+    ## Requires the `nodl_schema` python module from the ROS `nodl_schema` package.
+    # use_nodl: true,
 }}
 builders:
     ## Each stanza represents a separate build step, performed by a specific 'builder'.
@@ -139,6 +150,13 @@ builders:
         # cminx_input_dir: 'cmake',
         ## file name (relative to the package.xml directory) of a CMinx settings file
         # cminx_settings_file: null,
+      }}
+    - nodl: {{
+        ## This builder only runs if the setting 'use_nodl' is true.
+        # name: '{package_name} Node Interfaces',
+        # output_dir: 'generated/nodl',
+        ## directory (relative to the package.xml directory) containing NoDL documents
+        # nodl_input_dir: 'nodl',
       }}
     - sphinx: {{
         # name: '{package_name}',
@@ -284,8 +302,12 @@ def inspect_package_for_settings(package, tool_options):
     build_context.disable_breathe = settings_dict.get('disable_breathe', False)
     build_context.show_doxygen_html = settings_dict.get('show_doxygen_html', False)
     build_context.use_cminx = settings_dict.get('use_cminx', False)
+    build_context.use_nodl = settings_dict.get('use_nodl', True)
 
-    builders_list = order_cminx_builders(builders_list, build_context.use_cminx)
+    builders_list = order_pre_sphinx_builders(builders_list, {
+        'cminx': build_context.use_cminx,
+        'nodl': build_context.use_nodl,
+    })
 
     builders = []
     for builder in builders_list:

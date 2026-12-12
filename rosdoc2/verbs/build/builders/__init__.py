@@ -14,12 +14,14 @@
 
 from .cminx_builder import CMinxBuilder
 from .doxygen_builder import DoxygenBuilder
+from .nodl_builder import NodlBuilder
 from .sphinx_builder import SphinxBuilder
 
 __all__ = [
     'CMinxBuilder',
     'create_builder_by_name',
     'DoxygenBuilder',
+    'NodlBuilder',
     'SphinxBuilder',
 ]
 
@@ -30,6 +32,7 @@ def create_builder_by_name(builder_name, *, builder_dict, build_context):
     builders = {
         'cminx': CMinxBuilder,
         'doxygen': DoxygenBuilder,
+        'nodl': NodlBuilder,
         'sphinx': SphinxBuilder,
     }
     builder_class = builders.get(builder_name, None)

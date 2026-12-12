@@ -36,3 +36,4 @@ class BuildContext:
         self.disable_breathe = False
         self.show_doxygen_html = False
         self.use_cminx = False
+        self.use_nodl = True
