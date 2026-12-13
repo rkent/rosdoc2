@@ -136,7 +136,14 @@ talker
    <style>
      .wy-table-responsive table.nodl-table td,
      .wy-table-responsive table.nodl-table th { white-space: normal; }
-     .wy-table-responsive table.nodl-table td:first-child { white-space: nowrap; }
+     .wy-table-responsive table.nodl-table td:first-child:not([colspan]) {
+       white-space: nowrap; }
+     .wy-table-responsive table.nodl-table tbody tr:not(:has(td[colspan])) td {
+       background-color: #f3f6f6 !important; border-top: 2px solid #9aa5ab; }
+     .wy-table-responsive table.nodl-table td[colspan] {
+       border-top: none; background-color: #fff !important; }
+     .wy-table-responsive table.nodl-table td[colspan] > :last-child {
+       margin-bottom: 0 !important; }
    </style>
 
 Publishes things\\.
@@ -152,59 +159,110 @@ More detail\\.
 Parameters
 ----------
 
-.. list-table::
-   :header-rows: 1
+.. table::
    :class: nodl-table
+   :widths: auto
 
-   * - Name
-     - Type
-     - Default
-     - Read\\-only
-     - Description
-   * - ``rate``
-     - ``double``
-     - ``10.0``
-     -
-     - Rate in Hz\\.
-
-       * must be greater than 0\\.0
-   * - ``frame``
-     - ``string``
-     -
-     - yes
-     -
+   +-----------+------------+----------+--------------------------------------+
+   | Name      | Type       | Default  | Read\\-only                           |
+   +===========+============+==========+======================================+
+   | ``rate``  | ``double`` | ``10.0`` |                                      |
+   +-----------+------------+----------+--------------------------------------+
+   |                                                                          |
+   | Rate in Hz\\.                                                             |
+   |                                                                          |
+   | * must be greater than 0\\.0                                              |
+   +-----------+------------+----------+--------------------------------------+
+   | ``frame`` | ``string`` |          | yes                                  |
+   +-----------+------------+----------+--------------------------------------+
 
 Publishers
 ----------
 
-.. list-table::
-   :header-rows: 1
+.. table::
    :class: nodl-table
+   :widths: auto
 
-   * - Name
-     - Type
-     - QoS
-   * - ``/out``
-     - ``std_msgs/msg/String``
-     - KEEP\\_LAST\\(5\\)\\, BEST\\_EFFORT
+   +----------+-------------------------+-------------------------------------+
+   | Name     | Type                    | QoS                                 |
+   +==========+=========================+=====================================+
+   | ``/out`` | ``std_msgs/msg/String`` | KEEP\\_LAST\\(5\\)\\, BEST\\_EFFORT      |
+   +----------+-------------------------+-------------------------------------+
 
 Action Servers
 --------------
 
-.. list-table::
-   :header-rows: 1
+.. table::
    :class: nodl-table
+   :widths: auto
 
-   * - Name
-     - Type
-   * - ``/go``
-     - ``nav2_msgs/action/NavigateToPose``
+   +---------+----------------------------------------------------------------+
+   | Name    | Type                                                           |
+   +=========+================================================================+
+   | ``/go`` | ``nav2_msgs/action/NavigateToPose``                            |
+   +---------+----------------------------------------------------------------+
 """
     page = render_node_page('talker', summary, source='nodl/talker.nodl.yaml')
     assert page == expected
     doctree = parse(page)
     assert [t.astext() for t in doctree.findall(nodes.title)] == [
         'talker', 'Parameters', 'Publishers', 'Action Servers']
+
+
+def test_description_spans_the_row():
+    summary = NodeSummary(parameters=(
+        ParameterRow(name='a', type='int', default='1', description='First.'),
+        ParameterRow(name='b', type='int'),
+    ))
+    doctree = parse(render_node_page('n', summary))
+    tgroup = next(doctree.findall(nodes.tgroup))
+    assert tgroup['cols'] == 3
+    rows = [[(entry.astext(), entry.get('morecols', 0)) for entry in row.findall(nodes.entry)]
+            for row in tgroup.findall(nodes.row)]
+    assert rows == [
+        [('Name', 0), ('Type', 0), ('Default', 0)],
+        [('a', 0), ('int', 0), ('1', 0)],
+        [('First.', 2)],
+        [('b', 0), ('int', 0), ('', 0)],
+    ]
+
+
+def test_long_text_wraps():
+    description = ' '.join(['word'] * 60)
+    qos = ', '.join(['KEEP_LAST(10)'] * 6)
+    summary = NodeSummary(publishers=(
+        EndpointRow(name='/a', type='t/msg/T', qos=qos, description=description),))
+    page = render_node_page('n', summary)
+    table_lines = [line for line in page.split('\n') if line.startswith(('   +', '   |'))]
+    assert len({len(line) for line in table_lines}) == 1
+    assert len(table_lines[0]) < 99
+    doctree = parse(page)
+    texts = [' '.join(text.split()) for text in paragraph_texts(doctree)]
+    assert description in texts
+    assert qos in texts
+
+
+@pytest.mark.parametrize('position', range(12))
+def test_pipe_below_a_column_boundary(position):
+    # Wherever a '|' falls in the description, it must not split the description row.
+    text = 'x' * position + '|y'
+    summary = NodeSummary(parameters=(ParameterRow(name='a', type='int', description=text),))
+    doctree = parse(render_node_page('n', summary))
+    entries = list(doctree.findall(nodes.entry))
+    assert entries[-1].astext() == text
+    assert entries[-1]['morecols'] == 1
+
+
+def test_wide_characters():
+    # Grid table columns are measured in display columns, where these characters are two wide.
+    summary = NodeSummary(parameters=(
+        ParameterRow(name='速度', type='double', default='一', read_only='読み取り専用',
+                     description='最大速度。 ' * 30),))
+    # parse() fails on any warning, such as a title underline that is too short.
+    doctree = parse(render_node_page('ノード', summary))
+    texts = [entry.astext() for entry in doctree.findall(nodes.entry)]
+    assert texts[4:8] == ['速度', 'double', '一', '読み取り専用']
+    assert ' '.join(texts[8].split()) == ' '.join(['最大速度。'] * 30)
 
 
 def test_columns_without_content_are_dropped():

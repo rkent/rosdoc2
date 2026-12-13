@@ -17,7 +17,9 @@ Render NodeSummary objects as reStructuredText.
 
 The layout follows the nodl_docgen ``nodl-node`` directive: a section per node holding its
 description, a note naming the documents it includes, and a table per interface category that
-has entries. A column that no row fills in is dropped, except Name and Type.
+has entries. Each entry in a table is a row of short cells (name, type, and so on), then a row
+holding its description across the full width of the table. A column that no row fills in is
+dropped, except Name and Type.
 
 NoDL descriptions are plain text, not markup, since other NoDL consumers render them too. All
 text taken from a NoDL document is therefore escaped, so that nothing in it is interpreted as rst.
@@ -26,7 +28,9 @@ text taken from a NoDL document is therefore escaped, so that nothing in it is i
 from dataclasses import dataclass
 import re
 import string
-from typing import Callable, List, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
+
+from docutils.utils import column_width
 
 from .summary import NodeSummary, ParameterRow
 
@@ -35,8 +39,13 @@ INDENT = '   '
 # Class of the generated tables, used by TABLE_STYLE.
 TABLE_CLASS = 'nodl-table'
 
-# The sphinx_rtd_theme does not wrap text in table cells, which pushes long descriptions out of
-# view. Allow wrapping in the generated tables, except in the first column, which holds names.
+# Styles for the generated tables, for sphinx_rtd_theme:
+# - The theme does not wrap text in table cells, which pushes long text out of view. Allow
+#   wrapping, except in the first column of a row of short cells, which holds names.
+# - Each entry is a shaded row of short cells under a heavy rule, then a plain description row
+#   with no rule between the two, so that it is clear which description belongs to which entry.
+#   This replaces the theme's alternating row colors, which would alternate within an entry.
+#   Description rows are the cells that span columns.
 # This is added to each generated page, rather than to the Sphinx configuration, so that it does
 # not depend on the user's conf.py. Builders other than html ignore it.
 TABLE_STYLE = f"""\
@@ -45,7 +54,14 @@ TABLE_STYLE = f"""\
    <style>
      .wy-table-responsive table.{TABLE_CLASS} td,
      .wy-table-responsive table.{TABLE_CLASS} th {{ white-space: normal; }}
-     .wy-table-responsive table.{TABLE_CLASS} td:first-child {{ white-space: nowrap; }}
+     .wy-table-responsive table.{TABLE_CLASS} td:first-child:not([colspan]) {{
+       white-space: nowrap; }}
+     .wy-table-responsive table.{TABLE_CLASS} tbody tr:not(:has(td[colspan])) td {{
+       background-color: #f3f6f6 !important; border-top: 2px solid #9aa5ab; }}
+     .wy-table-responsive table.{TABLE_CLASS} td[colspan] {{
+       border-top: none; background-color: #fff !important; }}
+     .wy-table-responsive table.{TABLE_CLASS} td[colspan] > :last-child {{
+       margin-bottom: 0 !important; }}
    </style>"""
 
 # Every ASCII punctuation character is escaped in prose. In rst a backslash followed by any
@@ -82,7 +98,7 @@ def bullet_list(items: Sequence[str]) -> str:
 def heading(title: str, char: str) -> str:
     """Return an escaped section title with its underline."""
     title = escape(title)
-    return f'{title}\n{char * len(title)}'
+    return f'{title}\n{char * column_width(title)}'
 
 
 def indent(text: str, prefix: str) -> str:
@@ -94,9 +110,17 @@ def indent(text: str, prefix: str) -> str:
 # Tables
 # --------------------------------
 
-# A cell is a list of rst blocks, separated by blank lines when rendered. An empty list is an
-# empty cell.
+# A cell is a list of rst blocks, separated by blank lines when rendered: escaped paragraphs,
+# bullet lists from bullet_list(), or a literal from code_cell(). An empty list is an empty cell.
 Cell = List[str]
+
+# Text in description rows wraps at the width of the table's short cells, or at this width if
+# that is narrower. This and MAX_COLUMN_WIDTH only shape the rst source, since the tables are
+# rendered with widths: auto.
+MIN_DESCRIPTION_WIDTH = 72
+
+# Text in a column of short cells that wraps (see Column.wrap) wraps at this width.
+MAX_COLUMN_WIDTH = 40
 
 
 def code_cell(text: str) -> Cell:
@@ -116,65 +140,171 @@ def parameter_description_cell(row: ParameterRow) -> Cell:
 
 @dataclass(frozen=True)
 class Column:
-    """One table column: its heading, and how a row fills its cell."""
+    """
+    One column of short cells: its heading, and how a row fills its cell.
+
+    :param always: show the column even when no row fills it in.
+    :param wrap: wrap the cell's text. Literals do not wrap, so that each stays on one line.
+    """
 
     header: str
     cell: Callable[[object], Cell]
     always: bool = False
+    wrap: bool = False
 
 
-def list_table(columns: Sequence[Column], rows: Sequence[object]) -> str:
-    """Return a list-table of rows, with one column per entry in columns that has content."""
-    cells = [[column.cell(row) for column in columns] for row in rows]
-    shown = [index for index, column in enumerate(columns)
-             if column.always or any(row[index] for row in cells)]
+@dataclass(frozen=True)
+class Table:
+    """The columns of short cells of a table, and how a row fills its description."""
 
-    lines = ['.. list-table::', INDENT + ':header-rows: 1', INDENT + f':class: {TABLE_CLASS}', '']
-    table_rows = [[[escape(columns[index].header)] for index in shown]]
-    table_rows += [[row[index] for index in shown] for row in cells]
-    for table_row in table_rows:
-        for column_number, cell in enumerate(table_row):
-            marker = '* - ' if column_number == 0 else '  - '
-            content = '\n\n'.join(cell)
-            if not content:
-                lines.append(INDENT + marker.rstrip())
-                continue
-            content_lines = indent(content, ' ' * len(marker)).split('\n')
-            lines.append(INDENT + marker + content_lines[0][len(marker):])
-            lines.extend(INDENT + line if line else '' for line in content_lines[1:])
-    return '\n'.join(lines)
+    columns: Tuple[Column, ...]
+    description: Callable[[object], Cell]
 
 
-PARAMETER_COLUMNS = (
-    Column('Name', lambda row: code_cell(row.name), always=True),
-    Column('Type', lambda row: code_cell(row.type), always=True),
-    Column('Default', lambda row: code_cell(row.default)),
-    Column('Read-only', lambda row: paragraphs(row.read_only)),
-    Column('Description', parameter_description_cell),
+def _wrap_line(text: str, width: int, prefix: str = '') -> List[str]:
+    """
+    Wrap escaped text at spaces to width display columns.
+
+    The first line starts with prefix and the others with as many spaces. A word wider than
+    width gets a line of its own.
+    """
+    lines = []
+    words: List[str] = []
+    for word in text.split(' '):
+        if words and column_width(prefix + ' '.join(words + [word])) > width:
+            lines.append(' '.join(words))
+            words = []
+        words.append(word)
+    lines.append(' '.join(words))
+    return [(prefix if number == 0 else ' ' * len(prefix)) + line
+            for number, line in enumerate(lines)]
+
+
+def _cell_lines(cell: Cell, width: Optional[int]) -> List[str]:
+    """Return the lines of a cell, with blocks wrapped to width unless width is None."""
+    lines = []
+    for block in cell:
+        if lines:
+            lines.append('')
+        for line in block.split('\n'):
+            if width is None:
+                lines.append(line)
+            elif line.startswith('* '):
+                lines.extend(_wrap_line(line[2:], width, prefix='* '))
+            else:
+                lines.extend(_wrap_line(line, width))
+    return lines
+
+
+def _widest(lines: Sequence[str]) -> int:
+    return max((column_width(line) for line in lines), default=0)
+
+
+def _widest_word(cell: Cell) -> int:
+    """Return the display width of the widest word of a cell, with a bullet's prefix."""
+    words = [word for block in cell for line in block.split('\n')
+             for word in (line[2:] if line.startswith('* ') else line).split(' ')]
+    return max((column_width(word) for word in words), default=0) + 2
+
+
+def grid_table(table: Table, rows: Sequence[object]) -> str:
+    """
+    Return a grid table of rows: for each row, its short cells, then its description if any.
+
+    The description cell spans all columns. Only columns that have content are shown.
+    """
+    short_cells = [[column.cell(row) for column in table.columns] for row in rows]
+    shown = [index for index, column in enumerate(table.columns)
+             if column.always or any(cells[index] for cells in short_cells)]
+    columns = [table.columns[index] for index in shown]
+    headers = [[escape(column.header)] for column in columns]
+    short_cells = [[cells[index] for index in shown] for cells in short_cells]
+    descriptions = [table.description(row) for row in rows]
+
+    # A column is as wide as its widest line, but text that wraps only sets the width up to
+    # MAX_COLUMN_WIDTH, or up to its widest word if that is wider.
+    widths = []
+    for number, column in enumerate(columns):
+        cells = [headers[number]] + [cells[number] for cells in short_cells]
+        if column.wrap:
+            natural = _widest([line for cell in cells for line in _cell_lines(cell, None)])
+            widths.append(max(min(natural, MAX_COLUMN_WIDTH),
+                              max(_widest_word(cell) for cell in cells)))
+        else:
+            widths.append(max(_widest(_cell_lines(cell, None)) for cell in cells))
+    # The description spans the columns and the ' | ' separators between them.
+    span = sum(widths) + 3 * (len(widths) - 1)
+    needed = max([MIN_DESCRIPTION_WIDTH] + [_widest_word(cell) for cell in descriptions])
+    if span < needed:
+        widths[-1] += needed - span
+        span = needed
+
+    def pad(line: str, width: int) -> str:
+        return line + ' ' * (width - column_width(line))
+
+    def border(char: str) -> str:
+        return '+' + '+'.join(char * (width + 2) for width in widths) + '+'
+
+    def short_row(cells: Sequence[Cell]) -> List[str]:
+        wrapped = [_cell_lines(cell, width if column.wrap else None)
+                   for cell, width, column in zip(cells, widths, columns)]
+        height = max(1, *(len(lines) for lines in wrapped))
+        return ['| ' + ' | '.join(pad(lines[line] if line < len(lines) else '', width)
+                                  for lines, width in zip(wrapped, widths)) + ' |'
+                for line in range(height)]
+
+    lines = [border('-'), *short_row(headers), border('=')]
+    for cells, description in zip(short_cells, descriptions):
+        lines.extend(short_row(cells))
+        lines.append(border('-'))
+        if description:
+            # The description row starts with a blank line. The parser looks for the borders of
+            # a cell by following '|' down from each '+' in the row's top border, so a '|' in
+            # the first line of text, below a column boundary, could be taken as a border.
+            description_lines = [''] + _cell_lines(description, span)
+            lines.extend('| ' + pad(line, span) + ' |' for line in description_lines)
+            lines.append(border('-'))
+    # widths: auto lets the browser size the columns, rather than the rst source widths.
+    directive = ['.. table::', INDENT + f':class: {TABLE_CLASS}', INDENT + ':widths: auto', '']
+    return '\n'.join(directive + [INDENT + line for line in lines])
+
+
+PARAMETER_TABLE = Table(
+    columns=(
+        Column('Name', lambda row: code_cell(row.name), always=True),
+        Column('Type', lambda row: code_cell(row.type), always=True),
+        Column('Default', lambda row: code_cell(row.default)),
+        Column('Read-only', lambda row: paragraphs(row.read_only), wrap=True),
+    ),
+    description=parameter_description_cell,
 )
 
-ENDPOINT_COLUMNS = (
-    Column('Name', lambda row: code_cell(row.name), always=True),
-    Column('Type', lambda row: code_cell(row.type), always=True),
-    Column('QoS', lambda row: paragraphs(row.qos)),
-    Column('Description', lambda row: paragraphs(row.description)),
+ENDPOINT_TABLE = Table(
+    columns=(
+        Column('Name', lambda row: code_cell(row.name), always=True),
+        Column('Type', lambda row: code_cell(row.type), always=True),
+        Column('QoS', lambda row: paragraphs(row.qos), wrap=True),
+    ),
+    description=lambda row: paragraphs(row.description),
 )
 
-ACTION_COLUMNS = (
-    Column('Name', lambda row: code_cell(row.name), always=True),
-    Column('Type', lambda row: code_cell(row.type), always=True),
-    Column('Description', lambda row: paragraphs(row.description)),
+ACTION_TABLE = Table(
+    columns=(
+        Column('Name', lambda row: code_cell(row.name), always=True),
+        Column('Type', lambda row: code_cell(row.type), always=True),
+    ),
+    description=lambda row: paragraphs(row.description),
 )
 
 # Order is the order a reader meets the node: what it is configured with, then what it talks to.
-CATEGORIES: Tuple[Tuple[str, str, Tuple[Column, ...]], ...] = (
-    ('Parameters', 'parameters', PARAMETER_COLUMNS),
-    ('Publishers', 'publishers', ENDPOINT_COLUMNS),
-    ('Subscriptions', 'subscriptions', ENDPOINT_COLUMNS),
-    ('Service Servers', 'service_servers', ENDPOINT_COLUMNS),
-    ('Service Clients', 'service_clients', ENDPOINT_COLUMNS),
-    ('Action Servers', 'action_servers', ACTION_COLUMNS),
-    ('Action Clients', 'action_clients', ACTION_COLUMNS),
+CATEGORIES: Tuple[Tuple[str, str, Table], ...] = (
+    ('Parameters', 'parameters', PARAMETER_TABLE),
+    ('Publishers', 'publishers', ENDPOINT_TABLE),
+    ('Subscriptions', 'subscriptions', ENDPOINT_TABLE),
+    ('Service Servers', 'service_servers', ENDPOINT_TABLE),
+    ('Service Clients', 'service_clients', ENDPOINT_TABLE),
+    ('Action Servers', 'action_servers', ACTION_TABLE),
+    ('Action Clients', 'action_clients', ACTION_TABLE),
 )
 
 
@@ -202,11 +332,11 @@ def render_node_page(title: str, summary: NodeSummary, source: str = '') -> str:
         note = 'This interface includes:\n\n' + '\n'.join(
             f'* {literal(ref)}' for ref in summary.includes)
         blocks.append('.. note::\n\n' + indent(note, INDENT))
-    for category_title, field, columns in CATEGORIES:
+    for category_title, field, table in CATEGORIES:
         rows = getattr(summary, field)
         if rows:
             blocks.append(heading(category_title, '-'))
-            blocks.append(list_table(columns, rows))
+            blocks.append(grid_table(table, rows))
     return '\n\n'.join(blocks) + '\n'
 
 

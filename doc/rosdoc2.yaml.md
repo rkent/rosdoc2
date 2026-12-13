@@ -215,7 +215,7 @@ rosdoc2 finds every `*.nodl.yaml` (also `*.nodl.yml` and `*.nodl.json`) file und
 
 - the node's `description`, one paragraph per blank-line-separated block,
 - a note naming the documents it includes, if any,
-- a table for each part of the interface that has entries: Parameters, Publishers, Subscriptions, Service Servers, Service Clients, Action Servers, and Action Clients.
+- a table for each part of the interface that has entries: Parameters, Publishers, Subscriptions, Service Servers, Service Clients, Action Servers, and Action Clients. Each entry is a row with its name, type, and other short values such as a default or QoS, followed by its description on a row of its own across the full width of the table.
 
 Parameter defaults are shown as YAML values, and parameter validators as sentences such as "must be greater than 0.0". QoS profiles are summarized in one line naming only the policies that differ from the system default, for example `KEEP_LAST(10), RELIABLE`. A table column that no entry fills in, such as QoS for services that declare none, is left out.
 
