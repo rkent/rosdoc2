@@ -198,6 +198,69 @@ def test_builds_pages(tmp_path, caplog):
 
 
 @needs_nodl_schema
+def test_executables(tmp_path, caplog):
+    context = make_package(tmp_path, {
+        'nodl/talker.nodl.yaml': TALKER,
+        'nodl/sub/listener.nodl.yaml': LISTENER,
+        'nodl/broken.nodl.yaml': 'nodl_version: 2\npublishers: not a list\n',
+        'shared/base.nodl.yaml': BASE,
+        'nodl/executables.yaml': """\
+version: 1
+documents:
+  talker.nodl.yaml:
+    executables:
+      - name: talker_node
+        node: /talker
+      - name: demo
+        node: /talker
+  sub/listener.nodl.yaml:
+    executables:
+      - name: demo
+        node: /listener
+  broken.nodl.yaml:
+    executables:
+      - name: broken_node
+  missing.nodl.yaml:
+    executables:
+      - name: missing_node
+""",
+    })
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        output_dir = pathlib.Path(build(NodlBuilder('nodl', {}, context), tmp_path))
+    assert sorted(str(p.relative_to(output_dir)) for p in output_dir.rglob('*.rst')) == [
+        '_executables/demo.rst', 'index.rst', 'sub/listener.rst', 'talker.rst']
+    # broken.nodl.yaml could not be loaded, which was reported once; only the unknown document
+    # is reported for executables.yaml.
+    assert "'missing.nodl.yaml' is not a NoDL document in this directory" in caplog.text
+    assert 'broken_node' not in caplog.text
+
+    talker = (output_dir / 'talker.rst').read_text()
+    # In the order of executables.yaml.
+    assert ('Started by:\n\n'
+            '* ``ros2 run my_pkg talker_node``, as node ``/talker``\n'
+            '* ``ros2 run my_pkg demo``, as node ``/talker``\n') in talker
+    index = (output_dir / 'index.rst').read_text()
+    assert '   demo <_executables/demo>\n   talker_node <talker>\n' in index
+    assert 'Other nodes' not in index
+    demo = (output_dir / '_executables' / 'demo.rst').read_text()
+    assert '   /listener <../sub/listener>\n   /talker <../talker>\n' in demo
+
+
+@needs_nodl_schema
+def test_unreadable_executables(tmp_path, caplog):
+    context = make_package(tmp_path, {
+        'nodl/talker.nodl.yaml': TALKER,
+        'shared/base.nodl.yaml': BASE,
+        'nodl/executables.yaml': 'version: 1\ndocuments: [unclosed\n',
+    })
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        output_dir = pathlib.Path(build(NodlBuilder('nodl', {}, context), tmp_path))
+    assert 'executables will not be documented' in caplog.text
+    assert 'Started by' not in (output_dir / 'talker.rst').read_text()
+    assert '   talker\n' in (output_dir / 'index.rst').read_text()
+
+
+@needs_nodl_schema
 def test_no_loadable_documents(tmp_path, caplog):
     context = make_package(tmp_path, {'nodl/broken.nodl.yaml': 'nodl_version: 99\n'})
     with caplog.at_level(logging.WARNING, logger='rosdoc2'):

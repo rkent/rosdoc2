@@ -223,6 +223,31 @@ Descriptions are plain text, since other NoDL tools display them too. rosdoc2 do
 
 Includes are merged, so each page shows the node's whole interface. rosdoc2 reads documents from the package source, since the package itself is not installed when its documentation is built. An included `local://` document is read relative to the including document, so it can be anywhere in the package; put shared fragments outside the `nodl` directory if they should not get a page of their own. An included `nodl://<package>/<name>` document is found in the ament index, so that package must be installed.
 
+#### Connecting nodes to executables
+
+NoDL does not say which executable starts a node. Until it can, a package may say so in a file `executables.yaml` in its `nodl` directory:
+
+```yaml
+version: 1
+documents:
+  talker.nodl.yaml:                # path of the NoDL document under nodl/
+    executables:
+      - name: talker               # the executable, as for ros2 run
+        node: /talker              # the node it starts with default arguments (optional)
+  composed/listener.nodl.yaml:
+    executables:
+      - name: composed_demo
+        node: /listener
+      - name: driver_node
+        package: vendor_driver     # only if the executable is in another package (optional)
+```
+
+Each value under `documents` is written as the `executables` block of that document would be, so the file can be merged into the documents if NoDL adds such a field.
+
+With this file, each node page starts with the commands that start the node, such as "Started by `ros2 run my_package talker`, as node `/talker`". The "Node Interfaces" page then lists the executables rather than the documents. An executable that starts one node links to that node's page. An executable that starts several nodes, such as one that composes them in one process, has a page of its own listing them. Nodes that no executable starts, such as composable nodes only loaded into a container, are listed after the executables under "Other nodes".
+
+A problem in the file, such as an entry for a document that does not exist, is reported as a warning, and the rest of the documentation is built without that part of the file.
+
 #### Requirements
 
 Documents are loaded and validated with the `nodl_schema` python module, from the ROS `nodl_schema` package. It is not installed with rosdoc2. A package that uses `ament_nodl` already depends on it (through `ros2nodl`), and so it is installed with the package's dependencies, as on the ROS buildfarm. To build locally, install it (for example `apt install ros-<distro>-nodl-schema`) and source your ROS environment before running rosdoc2.

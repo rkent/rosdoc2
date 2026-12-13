@@ -12,11 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import dataclasses
 import logging
 import os
 import pathlib
 
+import yaml
+
 from ..builder import Builder
+from ..nodl.executables import EXECUTABLES_FILE, parse_executables
 from ..nodl.rst import render_index, render_node_page
 
 logger = logging.getLogger('rosdoc2')
@@ -93,6 +97,9 @@ class NodlBuilder(Builder):
     Documents are loaded from the package source by path, since the package itself is not
     installed (so not in the ament index) when its documentation is built.
 
+    NoDL has no field for the executables that start a node, so they are read from an optional
+    file executables.yaml in the NoDL directory (see rosdoc2.verbs.build.nodl.executables).
+
     Supported keys for the builder_entry_dictionary include:
 
     - name (str) (required)
@@ -162,40 +169,73 @@ class NodlBuilder(Builder):
                 'environment. Node interface documentation will not be generated.')
             return None
 
-        output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
-        docnames = []
+        summaries = {}  # path under input_dir -> (docname, summary), in document order
         for rel_path in nodl_files:
             docname = rel_path[:-len(nodl_suffix(rel_path))]
-            if docname in docnames:
+            if any(docname == existing for existing, _ in summaries.values()):
                 logger.warning(f"Skipping NoDL document '{rel_path}', since another document "
                                f"in '{input_dir}' has the same name.")
                 continue
             source = os.path.join(input_dir, rel_path)
             try:
                 _, tree = load_nodl_with_doc_tree(pathlib.Path(source))
-                summary = summarize_tree(tree)
+                summaries[rel_path] = (docname, summarize_tree(tree))
             except Exception as e:  # noqa: B902
                 # nodl_schema raises a variety of exceptions for invalid documents. One bad
                 # document should not prevent documenting the others, or the rest of the package.
                 logger.warning(f"Unable to load NoDL document '{source}', so it will not be "
                                f'documented: {describe_error(e)}')
-                continue
-            page = render_node_page(
-                nodl_title(rel_path), summary,
-                source=os.path.join(self.nodl_input_dir, rel_path).replace(os.sep, '/'))
-            page_path = os.path.join(output_dir, docname + '.rst')
-            os.makedirs(os.path.dirname(page_path), exist_ok=True)
-            with open(page_path, 'w') as f:
-                f.write(page)
-            docnames.append(docname)
 
-        if not docnames:
+        if not summaries:
             logger.warning('None of the NoDL documents could be loaded, so node interface '
                            'documentation will not be generated.')
             return None
 
-        with open(os.path.join(output_dir, 'index.rst'), 'w') as f:
-            f.write(render_index(NODL_INDEX_TITLE, docnames))
-        logger.info(f'Generated node interface documentation for {len(docnames)} NoDL documents '
-                    f"in '{output_dir}'")
+        for rel_path, executables in self.read_executables(
+                input_dir, nodl_files, list(summaries)).items():
+            docname, summary = summaries[rel_path]
+            summaries[rel_path] = (docname, dataclasses.replace(summary, executables=executables))
+
+        package = self.build_context.package.name
+        output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
+        pages = {}
+        for rel_path, (docname, summary) in summaries.items():
+            pages[docname] = render_node_page(
+                nodl_title(rel_path), summary, package=package,
+                source=os.path.join(self.nodl_input_dir, rel_path).replace(os.sep, '/'))
+        pages.update(render_index(
+            NODL_INDEX_TITLE,
+            [(docname, summary.executables) for docname, summary in summaries.values()],
+            package=package))
+        for docname, text in pages.items():
+            page_path = os.path.join(output_dir, docname + '.rst')
+            os.makedirs(os.path.dirname(page_path), exist_ok=True)
+            with open(page_path, 'w') as f:
+                f.write(text)
+        logger.info(f'Generated node interface documentation for {len(summaries)} NoDL '
+                    f"documents in '{output_dir}'")
         return output_dir
+
+    def read_executables(self, input_dir, found, loaded):
+        """
+        Read the executables of each document from executables.yaml in input_dir, if any.
+
+        Problems are logged as warnings, and the documentation is built without the parts of
+        the file that could not be used.
+
+        :return: executables by document path under input_dir.
+        """
+        path = os.path.join(input_dir, EXECUTABLES_FILE)
+        if not os.path.isfile(path):
+            return {}
+        try:
+            with open(path, 'r') as f:
+                data = yaml.safe_load(f)
+        except (OSError, yaml.YAMLError) as e:
+            logger.warning(f"Unable to read '{path}', so executables will not be documented: "
+                           f'{e}')
+            return {}
+        executables, warnings = parse_executables(data, found, loaded)
+        for warning in warnings:
+            logger.warning(f"In '{path}': {warning}")
+        return executables

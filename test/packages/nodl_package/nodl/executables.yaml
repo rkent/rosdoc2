@@ -1,0 +1,17 @@
+# Executables that start the nodes described by the NoDL documents in this directory.
+version: 1
+documents:
+  robot_driver.nodl.yaml:
+    executables:
+      - name: robot_driver_node
+        node: /robot_driver
+      - name: bringup
+        node: /robot_driver
+  tools/recorder.nodl.yaml:
+    executables:
+      - name: bringup
+        node: /tools/recorder
+  # broken.nodl.yaml cannot be loaded, so this entry is ignored.
+  broken.nodl.yaml:
+    executables:
+      - name: broken_node

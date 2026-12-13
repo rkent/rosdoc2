@@ -65,16 +65,34 @@ class ActionRow:
 
 
 @dataclass(frozen=True)
+class ExecutableRow:
+    """
+    One executable that starts the node.
+
+    ``node`` is the fully qualified name of the node it starts with default arguments, or empty
+    if unknown. ``package`` is the package of the executable, or empty for the package that
+    holds the NoDL document.
+    """
+
+    name: str
+    node: str = ''
+    package: str = ''
+
+
+@dataclass(frozen=True)
 class NodeSummary:
     """
     Everything a renderer needs to draw one node's interface.
 
     ``includes`` holds the direct include refs, unresolved, for a "composed from" note.
+    ``executables`` lists the executables that start the node. NoDL has no field for them yet,
+    so they come from the package's executables.yaml (see the nodl.executables module).
     Every other field is a table whose rows are in document order.
     """
 
     description: str = ''
     includes: Tuple[str, ...] = ()
+    executables: Tuple[ExecutableRow, ...] = ()
     parameters: Tuple[ParameterRow, ...] = ()
     publishers: Tuple[EndpointRow, ...] = ()
     subscriptions: Tuple[EndpointRow, ...] = ()

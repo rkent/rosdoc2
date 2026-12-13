@@ -597,6 +597,7 @@ def test_nodl_package(module_dir, caplog):
         'node interfaces',  # toc entry from index.rst
     ]
     file_includes = [
+        'node_interfaces/_executables/bringup.html',
         'node_interfaces/robot_driver.html',
         'node_interfaces/tools/recorder.html',  # documents in subdirectories are found
     ]
@@ -609,10 +610,17 @@ def test_nodl_package(module_dir, caplog):
     ]
     driver = 'node_interfaces/robot_driver.html'
     fragments = [
-        # The index and the package's main page list each node.
-        ('node_interfaces/index.html', 'robot_driver'),
-        ('node_interfaces/index.html', 'recorder'),
-        ('index.html', 'robot_driver'),
+        # The index and the package's main page list the executables from executables.yaml.
+        # robot_driver_node starts one node, so it links to that node's page; bringup starts
+        # two, so it has a page of its own listing them.
+        ('node_interfaces/index.html', 'robot_driver_node'),
+        ('node_interfaces/index.html', 'bringup'),
+        ('index.html', 'robot_driver_node'),
+        # Sphinx puts each word of a literal in its own element, so these check single words.
+        ('node_interfaces/_executables/bringup.html', 'it starts these nodes:'),
+        ('node_interfaces/_executables/bringup.html', '/tools/recorder'),
+        (driver, 'started by:'),
+        (driver, 'robot_driver_node'),
         # Text from NoDL documents is not interpreted as rst.
         (driver, '*not emphasis*, `not code`'),
         (driver, 'a__b, and |not a substitution|'),
