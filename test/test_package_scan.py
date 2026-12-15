@@ -216,3 +216,13 @@ def test_nodl_builder_prefers_own_documents(tmp_path, caplog):
     talker = (output_dir / 'talker.rst').read_text()
     assert 'Written by the maintainers\\.' in talker
     assert 'recorded by running the released package' not in talker
+
+
+def test_empty_type():
+    """The 'empty' type (a package that installs nothing of its own) is known."""
+    scan, warnings = parse_package_scan(
+        {'format_version': 1, 'package': 'p', 'primary_type': 'empty', 'types': ['empty']},
+        'x.yaml', 'p')
+    assert warnings == []
+    assert scan.primary_type == 'empty'
+    assert scan.types == ('empty',)

@@ -60,7 +60,7 @@ FORMAT_VERSION = 1
 # Package types, in the order they are listed.
 PACKAGE_TYPES = ('interfaces', 'library', 'nodes', 'components', 'plugins', 'tools',
                  'launch/config', 'description/assets', 'build tooling', 'vendor',
-                 'metapackage')
+                 'metapackage', 'empty')
 
 
 @dataclass
