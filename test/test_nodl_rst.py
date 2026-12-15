@@ -21,7 +21,7 @@ from docutils.core import publish_doctree
 import pytest
 from rosdoc2.verbs.build.nodl.rst import escape, literal, render_index, render_node_page
 from rosdoc2.verbs.build.nodl.summary import (
-    ActionRow, EndpointRow, ExecutableRow, NodeSummary, ParameterRow)
+    ActionRow, ComponentRow, EndpointRow, ExecutableRow, NodeSummary, ParameterRow)
 
 # Text that would be markup, or start a block construct, if it were not escaped.
 TRICKY_TEXT = [
@@ -324,6 +324,26 @@ def test_started_by_several_executables():
         '* ``ros2 run my_pkg talker``\n'
         '* ``ros2 run other_pkg driver``, as node ``/drv``\n')
     parse(page)
+
+
+def test_created_by_components():
+    summary = NodeSummary(
+        executables=(ExecutableRow(name='talker', node='/talker'),),
+        components=(ComponentRow(cls='my_pkg::Talker', node='/talker'),))
+    page = render_node_page('talker', summary, package='my_pkg')
+    assert page == (
+        'talker\n======\n\n'
+        'Started by ``ros2 run my_pkg talker``, as node ``/talker``.\n\n'
+        'Created by loading a component: '
+        '``ros2 component load <container> my_pkg my_pkg::Talker``, as node ``/talker``.\n')
+    parse(page)
+    two = render_node_page('listener', NodeSummary(components=(
+        ComponentRow(cls='my_pkg::Listener'), ComponentRow(cls='my_pkg::NodeLikeListener'))),
+        package='my_pkg')
+    assert ('Created by loading a component:\n\n'
+            '* ``ros2 component load <container> my_pkg my_pkg::Listener``\n'
+            '* ``ros2 component load <container> my_pkg my_pkg::NodeLikeListener``\n') in two
+    parse(two)
 
 
 def test_index_by_executable():

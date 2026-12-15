@@ -78,6 +78,10 @@ class PackageScan:
     # NoDL document name -> {'executables': [...], 'nodl': {...}}
     nodes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     descriptions_by: str = ''
+    # {name, type, base_class, description, host, library, mechanism} per plugin
+    plugins: Tuple[Dict[str, Any], ...] = ()
+    # class names of composable nodes (rclcpp_components)
+    components: Tuple[str, ...] = ()
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -165,6 +169,15 @@ def parse_package_scan(data: Any, path: str, package: str
             scan.nodes[str(name)] = entry
     else:
         warnings.append("expected 'nodes' to be a mapping")
+
+    plugins = data.get('plugins') or []
+    if isinstance(plugins, list):
+        scan.plugins = tuple(p for p in plugins
+                             if isinstance(p, dict) and isinstance(p.get('type'), str)
+                             and p['type'].strip())
+    else:
+        warnings.append("expected 'plugins' to be a list")
+    scan.components = _strings(data.get('components'))
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')

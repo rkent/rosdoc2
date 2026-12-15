@@ -36,6 +36,7 @@ from ..include_links import include_links
 from ..include_user_docs import include_user_docs
 from ..package_repo_url import package_repo_url
 from ..package_scan import load_package_scan
+from ..plugins_rst import render_plugins_page
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
 logger = logging.getLogger('rosdoc2')
@@ -622,6 +623,7 @@ Index
 
         # Write the Executables page from the package scan file, if it lists executables.
         has_executables = False
+        has_plugins = False
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
             node_dir = os.path.join(wrapped_sphinx_directory, 'node_interfaces')
@@ -639,6 +641,14 @@ Index
                     f.write(page)
                 has_executables = True
                 logger.info(f'Documenting {len(package_scan.executables)} executables from '
+                            f"'{package_scan.path}'")
+            page = render_plugins_page(package_scan, node_pages)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, 'plugins.rst'), 'w') as f:
+                    f.write(page)
+                has_plugins = True
+                logger.info(f'Documenting {len(package_scan.plugins)} plugins and '
+                            f'{len(package_scan.components)} components from '
                             f"'{package_scan.path}'")
 
         # Generate rst documents for interfaces
@@ -792,6 +802,7 @@ Index
             'has_cmake': has_cmake,
             'has_nodl': has_nodl,
             'has_executables': has_executables,
+            'has_plugins': has_plugins,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
             'has_documentation': bool(doc_directories),

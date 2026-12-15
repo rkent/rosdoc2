@@ -226,3 +226,20 @@ def test_empty_type():
     assert warnings == []
     assert scan.primary_type == 'empty'
     assert scan.types == ('empty',)
+
+
+@needs_nodl_schema
+def test_nodl_builder_shows_scan_components(tmp_path):
+    info = tmp_path / 'info'
+    data = scan_data()
+    data['nodes']['talker.nodl.yaml']['components'] = [
+        {'class': 'my_pkg::Talker', 'node': '/talker'}, {'node': 'no class'}]
+    write_scan(info, data)
+    context = make_context(tmp_path / 'pkg', info)
+    output_dir = pathlib.Path(NodlBuilder('nodl', {}, context).build(
+        doc_build_folder=str(tmp_path / 'build'),
+        output_staging_directory=str(tmp_path / 'staging')))
+    talker = (output_dir / 'talker.rst').read_text()
+    assert ('Created by loading a component: '
+            '``ros2 component load <container> my_pkg my_pkg::Talker``, as node ``/talker``.'
+            ) in talker

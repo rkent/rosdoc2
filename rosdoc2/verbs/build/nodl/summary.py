@@ -80,6 +80,19 @@ class ExecutableRow:
 
 
 @dataclass(frozen=True)
+class ComponentRow:
+    """
+    One component class that creates the node when loaded into a component container.
+
+    ``node`` is the fully qualified name of the node it creates with default arguments, or
+    empty if unknown.
+    """
+
+    cls: str
+    node: str = ''
+
+
+@dataclass(frozen=True)
 class NodeSummary:
     """
     Everything a renderer needs to draw one node's interface.
@@ -87,12 +100,14 @@ class NodeSummary:
     ``includes`` holds the direct include refs, unresolved, for a "composed from" note.
     ``executables`` lists the executables that start the node. NoDL has no field for them yet,
     so they come from the package's executables.yaml (see the nodl.executables module).
-    Every other field is a table whose rows are in document order.
+    ``components`` lists the component classes that create the node, from the package scan
+    file. Every other field is a table whose rows are in document order.
     """
 
     description: str = ''
     includes: Tuple[str, ...] = ()
     executables: Tuple[ExecutableRow, ...] = ()
+    components: Tuple[ComponentRow, ...] = ()
     parameters: Tuple[ParameterRow, ...] = ()
     publishers: Tuple[EndpointRow, ...] = ()
     subscriptions: Tuple[EndpointRow, ...] = ()

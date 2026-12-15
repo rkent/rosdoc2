@@ -32,7 +32,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from docutils.utils import column_width
 
-from .summary import ExecutableRow, NodeSummary, ParameterRow
+from .summary import ComponentRow, ExecutableRow, NodeSummary, ParameterRow
 
 INDENT = '   '
 
@@ -327,6 +327,16 @@ def started_by(executables: Sequence[ExecutableRow], package: str) -> str:
     return 'Started by:\n\n' + '\n'.join(f'* {item}' for item in items)
 
 
+def loaded_from(components: Sequence[ComponentRow], package: str) -> str:
+    """Return a paragraph, or a list, naming the component classes that create a node."""
+    items = [literal(f'ros2 component load <container> {package} {row.cls}')
+             + (f', as node {literal(row.node)}' if row.node else '')
+             for row in components]
+    if len(items) == 1:
+        return f'Created by loading a component: {items[0]}.'
+    return 'Created by loading a component:\n\n' + '\n'.join(f'* {item}' for item in items)
+
+
 def render_node_page(title: str, summary: NodeSummary, source: str = '',
                      package: str = '', note: str = '') -> str:
     """
@@ -349,6 +359,8 @@ def render_node_page(title: str, summary: NodeSummary, source: str = '',
         blocks.append(TABLE_STYLE)
     if summary.executables:
         blocks.append(started_by(summary.executables, package))
+    if summary.components:
+        blocks.append(loaded_from(summary.components, package))
     blocks.extend(paragraphs(summary.description))
     if summary.includes:
         note = 'This interface includes:\n\n' + '\n'.join(

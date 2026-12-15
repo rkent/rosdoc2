@@ -22,7 +22,7 @@ import yaml
 from ..builder import Builder
 from ..nodl.executables import EXECUTABLES_FILE, parse_executables
 from ..nodl.rst import render_index, render_node_page
-from ..nodl.summary import ExecutableRow
+from ..nodl.summary import ComponentRow, ExecutableRow
 from ..package_scan import load_package_scan
 
 logger = logging.getLogger('rosdoc2')
@@ -208,6 +208,9 @@ class NodlBuilder(Builder):
         for rel_path, executables in executables_by_doc.items():
             docname, summary = summaries[rel_path]
             summaries[rel_path] = (docname, dataclasses.replace(summary, executables=executables))
+        for rel_path, components in self.scan_components(scan_files, summaries).items():
+            docname, summary = summaries[rel_path]
+            summaries[rel_path] = (docname, dataclasses.replace(summary, components=components))
 
         package = self.build_context.package.name
         output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
@@ -282,6 +285,23 @@ class NodlBuilder(Builder):
                     name=entry['name'].strip(),
                     node=str(entry.get('node') or '').strip(),
                     package=str(entry.get('package') or '').strip()))
+            if rows:
+                result[name] = tuple(rows)
+        return result
+
+    def scan_components(self, scan_files, summaries):
+        """Return the component classes the package scan file names for each scan document."""
+        result = {}
+        for name in scan_files:
+            if name not in summaries:
+                continue
+            rows = []
+            for entry in self.package_scan.nodes[name].get('components') or []:
+                if not isinstance(entry, dict) or not isinstance(entry.get('class'), str) \
+                        or not entry['class'].strip():
+                    continue
+                rows.append(ComponentRow(cls=entry['class'].strip(),
+                                         node=str(entry.get('node') or '').strip()))
             if rows:
                 result[name] = tuple(rows)
         return result
