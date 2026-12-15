@@ -34,12 +34,17 @@ Each entry of the scan file's ``launch_files`` list may have (all but ``name`` o
       - {command: gz sim -r world.sdf, conditional: true, trigger: timer}
       includes: [nav2_bringup/launch/rviz_launch.py]
       opaque: true                          # an OpaqueFunction hides some actions
+      description: |-                       # summary, blank line, details (a language model)
+        Starts the Nav2 navigation servers ...
+      example: true                         # a demo, tutorial or example
+      requirements: [A running Gazebo simulation.]
+    # an argument description written by the language model has generated: true
 """
 
 import re
 from typing import Any, Collection, Dict, List, Optional, Sequence
 
-from .nodl.rst import escape, heading, literal
+from .nodl.rst import bullet_list, escape, heading, literal, paragraphs
 from .package_scan import PackageScan
 
 PAGE_TITLE = 'Launch Files'
@@ -142,6 +147,8 @@ def _argument_item(arg: Dict[str, Any]) -> str:
     if choices:
         line += ('.' if description and not description.endswith('.') else '') + \
             ' One of ' + ', '.join(literal(c) for c in choices) + '.'
+    if arg.get('generated') is True and description:
+        line += ' †'
     if arg.get('from_include') is True:
         line += ' *(from an included launch file)*'
     return f'* {line}'
@@ -157,9 +164,13 @@ def _include_item(include: str, scan: PackageScan, labels: Dict[str, str]) -> st
 def _section(entry: Dict[str, Any], title: str, label: str, scan: PackageScan,
              node_pages: Collection[str], labels: Dict[str, str]) -> str:
     parts = [f'.. _{label}:', heading(title, '-')]
+    parts += paragraphs(_text(entry.get('description')))
     run = _text(entry.get('run'))
     if run:
-        parts.append(f':Run: {literal(run)}')
+        fields = [f':Run: {literal(run)}']
+        if entry.get('example') is True:
+            fields.append(':Kind: example')
+        parts.append('\n'.join(fields))
     else:
         parts.append(f"Another launch file of this package has the name {literal(entry['name'])}, "
                      'so give its full path to ``ros2 launch``.')
@@ -180,6 +191,10 @@ def _section(entry: Dict[str, Any], title: str, label: str, scan: PackageScan,
     includes = [i.strip() for i in _list(entry.get('includes')) if _text(i)]
     if includes:
         parts += ['**Includes**', '\n'.join(_include_item(i, scan, labels) for i in includes)]
+    requirements = [r.strip() for r in _list(entry.get('requirements'))
+                    if isinstance(r, str) and r.strip()]
+    if requirements:
+        parts += ['**Requirements**', bullet_list(requirements)]
     if entry.get('opaque') is True:
         parts.append('Some of its actions are created only when it is launched, so they are '
                      'not listed here.')
@@ -201,6 +216,15 @@ def render_launch_page(scan: PackageScan, node_pages: Collection[str] = (),
     note = (f'These launch files were found by installing the released package{version}. '
             'Their arguments, and the nodes they start, were read by loading each file without '
             'launching it, so nodes that are only decided at launch time are not listed.')
+    described = any(_text(e.get('description')) for e in entries)
+    generated = any(isinstance(a, dict) and a.get('generated') is True
+                    for e in entries for a in _list(e.get('arguments')))
+    if (described or generated) and scan.descriptions_by:
+        note += (" Their descriptions were written by a language model from the package's "
+                 "source code, and have not been reviewed by the package's maintainers.")
+        if generated:
+            note += (' So were the argument descriptions marked †; the others come from the '
+                     'launch files.')
     parts = ['.. GENERATED_CONTENT by rosdoc2.verbs.build.launch_rst.',
              heading(title, '='), '.. note::\n\n   ' + escape(note)]
 
@@ -210,7 +234,8 @@ def render_launch_page(scan: PackageScan, node_pages: Collection[str] = (),
     for i, entry in enumerate(entries):
         shown = _text(entry.get('path')) or entry['name'].strip()
         label = f'{LABEL_PREFIX}{scan.package}-{i}'
-        overview.append(f'* {_ref(label, shown)}')
+        summary = _text(entry.get('description')).split('\n\n')[0]
+        overview.append(f'* {_ref(label, shown)}' + (f': {escape(summary)}' if summary else ''))
         sections.append(_section(entry, shown, label, scan, node_pages, labels))
     parts.append('\n'.join(overview))
     parts += sections
