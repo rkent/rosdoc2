@@ -291,9 +291,8 @@ class NodlBuilder(Builder):
         note = ('This interface was recorded by running the released package, not taken from '
                 'documentation in the package.')
         if self.package_scan.descriptions_by:
-            note += (' Its descriptions were written by a language model '
-                     f"({self.package_scan.descriptions_by}) from the package's source code, "
-                     "and have not been reviewed by the package's maintainers.")
+            note += (" Its descriptions were written by a language model from the package's "
+                     "source code, and have not been reviewed by the package's maintainers.")
         return note
 
     def read_executables(self, input_dir, found, loaded):

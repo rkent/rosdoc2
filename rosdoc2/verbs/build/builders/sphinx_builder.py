@@ -29,6 +29,7 @@ from ..builder import Builder
 from ..collect_inventory_files import collect_inventory_files
 from ..create_format_map_from_package import create_format_map_from_package
 from ..doxygen_toc_template import doxygen_toc_template
+from ..executables_rst import render_executables_page
 from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
 from ..include_links import include_links
@@ -619,6 +620,27 @@ Index
                 has_nodl = True
                 logger.info(f"Including NoDL documentation from '{nodl_rst_directory}'")
 
+        # Write the Executables page from the package scan file, if it lists executables.
+        has_executables = False
+        package_scan = load_package_scan(self.build_context)
+        if package_scan is not None:
+            node_dir = os.path.join(wrapped_sphinx_directory, 'node_interfaces')
+            node_pages = set()
+            if has_nodl:
+                for dirpath, _, filenames in os.walk(node_dir):
+                    for filename in filenames:
+                        if filename.endswith('.rst'):
+                            node_pages.add(os.path.relpath(
+                                os.path.join(dirpath, filename[:-len('.rst')]),
+                                node_dir).replace(os.sep, '/'))
+            page = render_executables_page(package_scan, node_pages)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, 'executables.rst'), 'w') as f:
+                    f.write(page)
+                has_executables = True
+                logger.info(f'Documenting {len(package_scan.executables)} executables from '
+                            f"'{package_scan.path}'")
+
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
             package_xml_directory,
@@ -769,6 +791,7 @@ Index
             'has_python': has_python,
             'has_cmake': has_cmake,
             'has_nodl': has_nodl,
+            'has_executables': has_executables,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
             'has_documentation': bool(doc_directories),
