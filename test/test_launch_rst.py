@@ -12,11 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests for the Launch Files page rendered from a package scan file."""
+"""Tests for the launch file pages rendered from a package scan file."""
 
 from docutils.core import publish_doctree
 from docutils.utils import Reporter
-from rosdoc2.verbs.build.launch_rst import render_launch_page
+from rosdoc2.verbs.build.launch_rst import (
+    launch_docname, render_launch_overview, render_launch_pages)
 from rosdoc2.verbs.build.package_scan import PackageScan, parse_package_scan
 
 BRINGUP = {
@@ -74,45 +75,73 @@ def parse(text):
 
 
 def test_nothing_to_show():
-    """No page without launch files."""
-    assert render_launch_page(make_scan()) is None
+    """No pages and no list without launch files."""
+    assert render_launch_pages(make_scan()) == {}
+    assert render_launch_overview(make_scan()) is None
+
+
+def test_docnames():
+    """Each launch file gets a page named after its path under share."""
+    assert launch_docname(BRINGUP) == 'launch_files/launch/bringup_launch_py'
+    assert launch_docname(SAME_NAME) == 'launch_files/launch/old/rviz_launch_py'
+    pages = render_launch_pages(make_scan([BRINGUP, RVIZ, SAME_NAME]))
+    assert sorted(pages) == ['launch_files/launch/bringup_launch_py',
+                             'launch_files/launch/old/rviz_launch_py',
+                             'launch_files/launch/rviz_launch_py']
 
 
 def test_page():
     """Arguments, started nodes (linked when documented here), includes and notes."""
-    page = render_launch_page(make_scan([BRINGUP, RVIZ, SAME_NAME]), {'talker', 'listener'})
-    assert page.startswith('.. GENERATED_CONTENT by rosdoc2.verbs.build.launch_rst.')
-    assert 'Launch Files\n============' in page
-    assert r'released package \(version 1\.0\)' in page
-    assert '* :ref:`launch/bringup_launch.py <rosdoc2-launch-demo-0>`' in page
-    assert ':Run: ``ros2 launch demo bringup_launch.py``' in page
+    pages = render_launch_pages(make_scan([BRINGUP, RVIZ, SAME_NAME]), {'talker', 'listener'})
+    page = pages['launch_files/launch/bringup_launch_py']
+    assert page.startswith(':orphan:\n\n.. GENERATED_CONTENT by rosdoc2.verbs.build.launch_rst.')
+    assert 'launch\\/bringup\\_launch\\.py\n===' in page
+    assert r'This launch file was found by installing the released package \(version 1\.0\)' \
+        in page
+    assert ':Package: demo\n:Run: ``ros2 launch demo bringup_launch.py``' in page
+    assert 'Arguments\n---------' in page
     assert '* ``use_sim_time`` (default ``false``): Use the simulation clock' in page
     assert '* ``map`` (required): Map file to load' in page
     assert '* ``namespace`` (default empty)' in page
     assert ('* ``log_level`` (default ``info``): Log level. One of ``info``, ``debug``. '
             '*(from an included launch file)*') in page
-    assert '* ``demo talker``, node :doc:`/talker <node_interfaces/talker>`' in page
+    assert '* ``demo talker``, node :doc:`/talker </node_interfaces/talker>`' in page
     assert '* ``demo helper``, as node ``/ns/helper`` (only under a condition)' in page
     assert ('* ``demo::Listener`` (component, in container ``my_container``), node '
-            ':doc:`/listener <node_interfaces/listener>`') in page
+            ':doc:`/listener </node_interfaces/listener>`') in page
     assert '* ``other_pkg driver``\n' in page
     assert '* ``cm spawner`` (started when another process starts or exits)' in page
     assert '* ``cm late`` (only under a condition; started after a delay)' in page
-    assert ('**Runs**\n\n* ``gz sim -r $(find-pkg-share demo)/world.sdf`` '
+    assert ('Runs\n----\n\n* ``gz sim -r $(find-pkg-share demo)/world.sdf`` '
             '(started after a delay)') in page
-    assert '* :ref:`demo/launch/rviz_launch.py <rosdoc2-launch-demo-1>`' in page
+    assert ('* :doc:`demo/launch/rviz_launch.py </launch_files/launch/rviz_launch_py>`'
+            in page)
     assert '* ``other_pkg/launch/x.launch.py``' in page
     assert 'created only when it is launched' in page
-    assert 'It takes no arguments.' in page  # rviz_launch.py
-    assert 'so give its full path to ``ros2 launch``' in page  # the second rviz_launch.py
+    assert 'language model' not in page
     parse(page)
+    assert 'It takes no arguments.' in pages['launch_files/launch/rviz_launch_py']
+    assert 'so give its full path to ``ros2 launch``' in \
+        pages['launch_files/launch/old/rviz_launch_py']
+    for text in pages.values():
+        parse(text)
+
+
+def test_overview():
+    """The main page lists each launch file's page with its summary."""
+    overview = render_launch_overview(make_scan([DESCRIBED, RVIZ]))
+    assert overview == (
+        '* :doc:`launch/sim_launch.py </launch_files/launch/sim_launch_py>`: '
+        'Starts the demo simulation\\.\n'
+        '* :doc:`launch/rviz_launch.py </launch_files/launch/rviz_launch_py>`')
+    parse(overview)
 
 
 def test_no_links_without_node_pages():
     """Without node pages the started nodes are named, not linked."""
-    page = render_launch_page(make_scan([BRINGUP]))
+    page = render_launch_pages(make_scan([BRINGUP]))['launch_files/launch/bringup_launch_py']
     assert '* ``demo talker``, as node ``talker``' in page
-    assert ':doc:' not in page
+    assert ':doc:`/talker' not in page
     parse(page)
 
 
@@ -130,17 +159,16 @@ def test_parse_launch_files():
 
 
 def test_descriptions():
-    """Descriptions from the language model: summary in the list, details, marks, note."""
+    """Descriptions from the language model: details, marks and the note."""
     scan = make_scan([DESCRIBED, RVIZ])
     scan.descriptions_by = 'openrouter/anthropic/claude-haiku-5.5'
-    page = render_launch_page(scan)
-    assert '* :ref:`launch/sim_launch.py <rosdoc2-launch-demo-0>`: Starts the demo simulation\\.' \
-        in page
+    pages = render_launch_pages(scan)
+    page = pages['launch_files/launch/sim_launch_py']
     assert 'Starts the demo simulation\\.\n\nIt spawns a robot in Gazebo\\.' in page
     assert ':Kind: example' in page
-    assert '**Requirements**\n\n* A GPU\\.' in page
+    assert 'Requirements\n------------\n\n* A GPU\\.' in page
     assert '* ``world`` (default ``empty.sdf``): World file to load †' in page
     assert '* ``gui`` (default ``true``): Show the GUI\n' in page
-    assert 'written by a language model' in page and 'marked †' in page
-    assert 'language model' not in render_launch_page(make_scan([RVIZ]))
+    assert 'Its description was written by a language model' in page and 'marked †' in page
+    assert 'language model' not in pages['launch_files/launch/rviz_launch_py']
     parse(page)

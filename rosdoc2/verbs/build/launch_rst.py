@@ -13,7 +13,9 @@
 # limitations under the License.
 
 """
-Render the Launch Files page from the launch files of a package scan file.
+Render one page per launch file from the launch files of a package scan file.
+
+The package's main page lists the pages (render_launch_overview).
 
 Each entry of the scan file's ``launch_files`` list may have (all but ``name`` optional)::
 
@@ -42,13 +44,12 @@ Each entry of the scan file's ``launch_files`` list may have (all but ``name`` o
 """
 
 import re
-from typing import Any, Collection, Dict, List, Optional, Sequence
+from typing import Any, Collection, Dict, List, Optional
 
 from .nodl.rst import bullet_list, escape, heading, literal, paragraphs
 from .package_scan import PackageScan
 
-PAGE_TITLE = 'Launch Files'
-LABEL_PREFIX = 'rosdoc2-launch-'
+LAUNCH_DIR = 'launch_files'  # the pages are <LAUNCH_DIR>/<path under share>.rst
 NODL_SUFFIX = re.compile(r'\.nodl\.ya?ml$', re.I)
 TRIGGER_TEXT = {
     'timer': 'started after a delay',
@@ -64,17 +65,23 @@ def _list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else []
 
 
-def _ref(label: str, title: str) -> str:
-    """Return a :ref: to label shown as title, or the escaped title if a role cannot hold it."""
-    if re.fullmatch(r'[\w.+/@-]+', title):
-        return f':ref:`{title} <{label}>`'
-    return escape(title)
+def launch_docname(entry: Dict[str, Any]) -> str:
+    """Return the docname of a launch file's page: its path under share, made safe."""
+    path = _text(entry.get('path')) or _text(entry.get('name'))
+    return f"{LAUNCH_DIR}/{re.sub(r'[^A-Za-z0-9_/-]', '_', path)}"
+
+
+def _doc(docname: str, shown: str) -> str:
+    """Return an absolute :doc: link to docname, or the escaped text if a role cannot hold it."""
+    if re.fullmatch(r'[\w./~@+-]+', shown):
+        return f':doc:`{shown} </{docname}>`'
+    return escape(shown)
 
 
 def _doc_link(docname: str, shown: str, node_pages: Collection[str]) -> Optional[str]:
     if docname in node_pages and re.fullmatch(r'[\w./-]+', docname) and \
             re.fullmatch(r'[\w./~-]+', shown):
-        return f':doc:`{shown} <node_interfaces/{docname}>`'
+        return f':doc:`{shown} </node_interfaces/{docname}>`'
     return None
 
 
@@ -154,89 +161,101 @@ def _argument_item(arg: Dict[str, Any]) -> str:
     return f'* {line}'
 
 
-def _include_item(include: str, scan: PackageScan, labels: Dict[str, str]) -> str:
+def _include_item(include: str, scan: PackageScan, docnames: Dict[str, str]) -> str:
     prefix = f'{scan.package}/'
-    if include.startswith(prefix) and include[len(prefix):] in labels:
-        return f'* {_ref(labels[include[len(prefix):]], include)}'
+    if include.startswith(prefix) and include[len(prefix):] in docnames:
+        return f'* {_doc(docnames[include[len(prefix):]], include)}'
     return f'* {literal(include)}'
 
 
-def _section(entry: Dict[str, Any], title: str, label: str, scan: PackageScan,
-             node_pages: Collection[str], labels: Dict[str, str]) -> str:
-    parts = [f'.. _{label}:', heading(title, '-')]
+def _note(entry: Dict[str, Any], scan: PackageScan) -> str:
+    version = f' (version {scan.release_version})' if scan.release_version else ''
+    note = (f'This launch file was found by installing the released package{version}. Its '
+            'arguments, and the nodes it starts, were read by loading the file without '
+            'launching it, so nodes that are only decided at launch time are not listed.')
+    generated = any(isinstance(a, dict) and a.get('generated') is True
+                    for a in _list(entry.get('arguments')))
+    if (_text(entry.get('description')) or generated) and scan.descriptions_by:
+        note += (" Its description was written by a language model from the package's "
+                 "source code, and has not been reviewed by the package's maintainers.")
+        if generated:
+            note += (' So were the argument descriptions marked †; the others come from the '
+                     'launch file.')
+    return note
+
+
+def _page(entry: Dict[str, Any], scan: PackageScan, node_pages: Collection[str],
+          docnames: Dict[str, str]) -> str:
+    title = _text(entry.get('path')) or entry['name'].strip()
+    # The pages are reached from the package's main page, not from a toctree.
+    parts = [':orphan:', '.. GENERATED_CONTENT by rosdoc2.verbs.build.launch_rst.',
+             heading(title, '='), '.. note::\n\n   ' + escape(_note(entry, scan))]
     parts += paragraphs(_text(entry.get('description')))
     run = _text(entry.get('run'))
+    fields = [f':Package: {escape(scan.package)}']
     if run:
-        fields = [f':Run: {literal(run)}']
-        if entry.get('example') is True:
-            fields.append(':Kind: example')
-        parts.append('\n'.join(fields))
-    else:
+        fields.append(f':Run: {literal(run)}')
+    if entry.get('example') is True:
+        fields.append(':Kind: example')
+    parts.append('\n'.join(fields))
+    if not run:
         parts.append(f"Another launch file of this package has the name {literal(entry['name'])}, "
                      'so give its full path to ``ros2 launch``.')
     arguments = [a for a in _list(entry.get('arguments'))
                  if isinstance(a, dict) and _text(a.get('name'))]
     if arguments:
-        parts += ['**Arguments**', '\n'.join(_argument_item(a) for a in arguments)]
+        parts += [heading('Arguments', '-'), '\n'.join(_argument_item(a) for a in arguments)]
     elif entry.get('loaded') is True:
         parts.append('It takes no arguments.')
     nodes = [n for n in _list(entry.get('nodes')) if isinstance(n, dict)]
     if nodes:
-        parts += ['**Starts**', '\n'.join(_node_item(n, scan, node_pages) for n in nodes)]
+        parts += [heading('Starts', '-'),
+                  '\n'.join(_node_item(n, scan, node_pages) for n in nodes)]
     processes = [p for p in _list(entry.get('processes'))
                  if isinstance(p, dict) and _text(p.get('command'))]
     if processes:
         runs = [f"* {literal(p['command'].strip())}{_marks(p)}" for p in processes]
-        parts += ['**Runs**', '\n'.join(runs)]
-    includes = [i.strip() for i in _list(entry.get('includes')) if _text(i)]
-    if includes:
-        parts += ['**Includes**', '\n'.join(_include_item(i, scan, labels) for i in includes)]
-    requirements = [r.strip() for r in _list(entry.get('requirements'))
-                    if isinstance(r, str) and r.strip()]
-    if requirements:
-        parts += ['**Requirements**', bullet_list(requirements)]
+        parts += [heading('Runs', '-'), '\n'.join(runs)]
     if entry.get('opaque') is True:
         parts.append('Some of its actions are created only when it is launched, so they are '
                      'not listed here.')
-    return '\n\n'.join(parts)
+    includes = [i.strip() for i in _list(entry.get('includes')) if _text(i)]
+    if includes:
+        parts += [heading('Includes', '-'),
+                  '\n'.join(_include_item(i, scan, docnames) for i in includes)]
+    requirements = [r.strip() for r in _list(entry.get('requirements'))
+                    if isinstance(r, str) and r.strip()]
+    if requirements:
+        parts += [heading('Requirements', '-'), bullet_list(requirements)]
+    return '\n\n'.join(parts) + '\n'
 
 
-def render_launch_page(scan: PackageScan, node_pages: Collection[str] = (),
-                       title: str = PAGE_TITLE) -> Optional[str]:
+def _entries(scan: PackageScan) -> List[Dict[str, Any]]:
+    return [e for e in scan.launch_files if _text(e.get('name'))]
+
+
+def render_launch_overview(scan: PackageScan) -> Optional[str]:
     """
-    Return the rst of the Launch Files page, or None if the scan file lists no launch files.
+    Return the list of launch files for the package's main page, or None if there are none.
+
+    Each item links to the launch file's page and gives its summary.
+    """
+    lines = []
+    for entry in _entries(scan):
+        shown = _text(entry.get('path')) or entry['name'].strip()
+        summary = _text(entry.get('description')).split('\n\n')[0]
+        lines.append(f'* {_doc(launch_docname(entry), shown)}'
+                     + (f': {escape(summary)}' if summary else ''))
+    return '\n'.join(lines) if lines else None
+
+
+def render_launch_pages(scan: PackageScan, node_pages: Collection[str] = ()) -> Dict[str, str]:
+    """
+    Return the rst of one page per launch file, by docname (under launch_files/).
 
     :param node_pages: docnames (under node_interfaces/) of the node pages that exist, for links
         from the nodes a launch file starts.
     """
-    entries: Sequence[Dict[str, Any]] = [e for e in scan.launch_files if _text(e.get('name'))]
-    if not entries:
-        return None
-    version = f' (version {scan.release_version})' if scan.release_version else ''
-    note = (f'These launch files were found by installing the released package{version}. '
-            'Their arguments, and the nodes they start, were read by loading each file without '
-            'launching it, so nodes that are only decided at launch time are not listed.')
-    described = any(_text(e.get('description')) for e in entries)
-    generated = any(isinstance(a, dict) and a.get('generated') is True
-                    for e in entries for a in _list(e.get('arguments')))
-    if (described or generated) and scan.descriptions_by:
-        note += (" Their descriptions were written by a language model from the package's "
-                 "source code, and have not been reviewed by the package's maintainers.")
-        if generated:
-            note += (' So were the argument descriptions marked †; the others come from the '
-                     'launch files.')
-    parts = ['.. GENERATED_CONTENT by rosdoc2.verbs.build.launch_rst.',
-             heading(title, '='), '.. note::\n\n   ' + escape(note)]
-
-    labels = {_text(e.get('path')) or e['name']: f'{LABEL_PREFIX}{scan.package}-{i}'
-              for i, e in enumerate(entries)}
-    overview, sections = [], []
-    for i, entry in enumerate(entries):
-        shown = _text(entry.get('path')) or entry['name'].strip()
-        label = f'{LABEL_PREFIX}{scan.package}-{i}'
-        summary = _text(entry.get('description')).split('\n\n')[0]
-        overview.append(f'* {_ref(label, shown)}' + (f': {escape(summary)}' if summary else ''))
-        sections.append(_section(entry, shown, label, scan, node_pages, labels))
-    parts.append('\n'.join(overview))
-    parts += sections
-    return '\n\n'.join(parts) + '\n'
+    entries = _entries(scan)
+    docnames = {_text(e.get('path')) or e['name']: launch_docname(e) for e in entries}
+    return {launch_docname(e): _page(e, scan, node_pages, docnames) for e in entries}

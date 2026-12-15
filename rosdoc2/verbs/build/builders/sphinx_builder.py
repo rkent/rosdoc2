@@ -34,7 +34,7 @@ from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
-from ..launch_rst import render_launch_page
+from ..launch_rst import render_launch_overview, render_launch_pages
 from ..package_repo_url import package_repo_url
 from ..package_scan import load_package_scan
 from ..plugins_rst import render_plugins_page
@@ -626,6 +626,7 @@ Index
         has_executables = False
         has_plugins = False
         has_launch_files = False
+        launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
             node_dir = os.path.join(wrapped_sphinx_directory, 'node_interfaces')
@@ -652,11 +653,18 @@ Index
                 logger.info(f'Documenting {len(package_scan.plugins)} plugins and '
                             f'{len(package_scan.components)} components from '
                             f"'{package_scan.path}'")
-            page = render_launch_page(package_scan, node_pages)
-            if page is not None:
-                with open(os.path.join(wrapped_sphinx_directory, 'launch_files.rst'), 'w') as f:
-                    f.write(page)
+            pages = render_launch_pages(package_scan, node_pages)
+            if pages:
+                for docname, text in pages.items():
+                    page_path = os.path.join(wrapped_sphinx_directory, docname + '.rst')
+                    os.makedirs(os.path.dirname(page_path), exist_ok=True)
+                    with open(page_path, 'w') as f:
+                        f.write(text)
                 has_launch_files = True
+                # The main page links each launch file's page, with its summary, nested
+                # under a Launch Files item.
+                launch_overview = '\n'.join(
+                    '  ' + line for line in render_launch_overview(package_scan).splitlines())
                 logger.info(f'Documenting {len(package_scan.launch_files)} launch files from '
                             f"'{package_scan.path}'")
 
@@ -813,6 +821,7 @@ Index
             'has_executables': has_executables,
             'has_plugins': has_plugins,
             'has_launch_files': has_launch_files,
+            'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
             'has_documentation': bool(doc_directories),
