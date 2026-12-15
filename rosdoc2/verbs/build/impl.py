@@ -109,6 +109,16 @@ def prepare_arguments(parser):
         '-y',
         help='Extend rosdoc2.yaml'
     )
+    parser.add_argument(
+        '--package-info-directory',
+        default=None,
+        help=(
+            'directory tree of package scan files (package_scan.yaml) with information '
+            'about released packages gathered outside them, such as their package types, '
+            "executables and NoDL node documents. The package's file is found through "
+            'packages.yaml at the top of the tree, or by searching the tree.'
+        ),
+    )
     return parser
 
 

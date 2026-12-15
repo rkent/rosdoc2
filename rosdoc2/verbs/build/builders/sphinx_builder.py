@@ -34,6 +34,7 @@ from ..generate_ros_package_dependencies import generate_ros_package_dependencie
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
 from ..package_repo_url import package_repo_url
+from ..package_scan import load_package_scan
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
 logger = logging.getLogger('rosdoc2')
@@ -749,6 +750,11 @@ Index
                 f'        "{package.name} Doxygen Project": '
                 f'"{esc_backslash(self.doxygen_xml_directory)}"')
 
+        package_scan = load_package_scan(self.build_context)
+        primary_type = package_scan.primary_type if package_scan else ''
+        other_types = [t for t in (package_scan.types if package_scan else ())
+                       if t != primary_type]
+
         self.template_variables.update({
             'always_run_doxygen': self.build_context.always_run_doxygen,
             'breathe_projects': ',\n'.join(breathe_projects) + '\n    ',
@@ -775,6 +781,8 @@ Index
             ))),
             'package_depends': package_depends,
             'package_licenses': ', '.join(package.licenses),
+            'package_primary_type': primary_type,
+            'package_other_types': other_types,
             'package_version_short': '.'.join(package.version.split('.')[0:2]),
             'python_src_directory': esc_backslash(python_src_directory),
             'show_doxygen_html': self.build_context.show_doxygen_html,

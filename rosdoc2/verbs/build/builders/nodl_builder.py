@@ -22,6 +22,8 @@ import yaml
 from ..builder import Builder
 from ..nodl.executables import EXECUTABLES_FILE, parse_executables
 from ..nodl.rst import render_index, render_node_page
+from ..nodl.summary import ExecutableRow
+from ..package_scan import load_package_scan
 
 logger = logging.getLogger('rosdoc2')
 
@@ -100,6 +102,10 @@ class NodlBuilder(Builder):
     NoDL has no field for the executables that start a node, so they are read from an optional
     file executables.yaml in the NoDL directory (see rosdoc2.verbs.build.nodl.executables).
 
+    With --package-info-directory, NoDL documents of the package's scan file (see
+    rosdoc2.verbs.build.package_scan) are documented too, with the executables the file names
+    for them. A document of the package itself replaces a scan document of the same name.
+
     Supported keys for the builder_entry_dictionary include:
 
     - name (str) (required)
@@ -149,11 +155,13 @@ class NodlBuilder(Builder):
         package_directory = os.path.dirname(self.build_context.package.filename)
         input_dir = os.path.abspath(os.path.join(package_directory, self.nodl_input_dir))
         nodl_files = find_nodl_files(input_dir)
-        if not nodl_files:
+        if nodl_files:
+            logger.info(f"Found {len(nodl_files)} NoDL documents in '{input_dir}': "
+                        f"{', '.join(nodl_title(f) for f in nodl_files)}")
+        scan_files = self.write_scan_documents(doc_build_folder, nodl_files)
+        if not nodl_files and not scan_files:
             logger.debug(f"No NoDL documents found in '{input_dir}', skipping NoDL.")
             return None
-        logger.info(f"Found {len(nodl_files)} NoDL documents in '{input_dir}': "
-                    f"{', '.join(nodl_title(f) for f in nodl_files)}")
 
         # nodl_schema is a ROS package, not available from PyPI, so it is not a hard
         # dependency of rosdoc2. Packages that register NoDL documents with ament_nodl have it
@@ -169,14 +177,17 @@ class NodlBuilder(Builder):
                 'environment. Node interface documentation will not be generated.')
             return None
 
-        summaries = {}  # path under input_dir -> (docname, summary), in document order
-        for rel_path in nodl_files:
+        # path under input_dir (or, for scan documents, the name in the scan file)
+        # -> (docname, summary), in document order
+        summaries = {}
+        sources = {rel_path: os.path.join(input_dir, rel_path) for rel_path in nodl_files}
+        sources.update(scan_files)
+        for rel_path, source in sorted(sources.items()):
             docname = rel_path[:-len(nodl_suffix(rel_path))]
             if any(docname == existing for existing, _ in summaries.values()):
                 logger.warning(f"Skipping NoDL document '{rel_path}', since another document "
                                f"in '{input_dir}' has the same name.")
                 continue
-            source = os.path.join(input_dir, rel_path)
             try:
                 _, tree = load_nodl_with_doc_tree(pathlib.Path(source))
                 summaries[rel_path] = (docname, summarize_tree(tree))
@@ -191,8 +202,10 @@ class NodlBuilder(Builder):
                            'documentation will not be generated.')
             return None
 
-        for rel_path, executables in self.read_executables(
-                input_dir, nodl_files, list(summaries)).items():
+        executables_by_doc = self.scan_executables(scan_files, summaries)
+        executables_by_doc.update(self.read_executables(
+            input_dir, nodl_files, [p for p in summaries if p not in scan_files]))
+        for rel_path, executables in executables_by_doc.items():
             docname, summary = summaries[rel_path]
             summaries[rel_path] = (docname, dataclasses.replace(summary, executables=executables))
 
@@ -200,6 +213,12 @@ class NodlBuilder(Builder):
         output_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_output'))
         pages = {}
         for rel_path, (docname, summary) in summaries.items():
+            if rel_path in scan_files:
+                pages[docname] = render_node_page(
+                    nodl_title(rel_path), summary, package=package,
+                    source=f'{rel_path} in {self.package_scan.path}',
+                    note=self.scan_note())
+                continue
             pages[docname] = render_node_page(
                 nodl_title(rel_path), summary, package=package,
                 source=os.path.join(self.nodl_input_dir, rel_path).replace(os.sep, '/'))
@@ -215,6 +234,67 @@ class NodlBuilder(Builder):
         logger.info(f'Generated node interface documentation for {len(summaries)} NoDL '
                     f"documents in '{output_dir}'")
         return output_dir
+
+    def write_scan_documents(self, doc_build_folder, nodl_files):
+        """
+        Write the NoDL documents of the package scan file that the package lacks to files.
+
+        nodl_schema loads documents from files, so each is written under doc_build_folder.
+
+        :return: path of each written file by document name.
+        """
+        self.package_scan = load_package_scan(self.build_context)
+        if self.package_scan is None or not self.package_scan.nodes:
+            return {}
+        own = {nodl_title(rel_path) for rel_path in nodl_files}
+        scan_dir = os.path.abspath(os.path.join(doc_build_folder, 'nodl_scan_documents'))
+        written = {}
+        for name, entry in self.package_scan.nodes.items():
+            if not name.lower().endswith(NODL_SUFFIXES) or '/' in name or '\\' in name:
+                logger.warning(f"In '{self.package_scan.path}': skipping node '{name}', "
+                               'which is not the file name of a NoDL document.')
+                continue
+            if nodl_title(name) in own:
+                logger.info(f"Using the package's own NoDL document for '{nodl_title(name)}' "
+                            'instead of the one in the package scan file.')
+                continue
+            os.makedirs(scan_dir, exist_ok=True)
+            path = os.path.join(scan_dir, name)
+            with open(path, 'w') as f:
+                yaml.safe_dump(entry['nodl'], f, sort_keys=False, allow_unicode=True)
+            written[name] = path
+        if written:
+            logger.info(f'Using {len(written)} NoDL documents from the package scan file '
+                        f"'{self.package_scan.path}'")
+        return written
+
+    def scan_executables(self, scan_files, summaries):
+        """Return the executables the package scan file names for each loaded scan document."""
+        result = {}
+        for name in scan_files:
+            if name not in summaries:
+                continue
+            rows = []
+            for entry in self.package_scan.nodes[name].get('executables') or []:
+                if not isinstance(entry, dict) or not isinstance(entry.get('name'), str):
+                    continue
+                rows.append(ExecutableRow(
+                    name=entry['name'].strip(),
+                    node=str(entry.get('node') or '').strip(),
+                    package=str(entry.get('package') or '').strip()))
+            if rows:
+                result[name] = tuple(rows)
+        return result
+
+    def scan_note(self):
+        """Return the note shown on the pages of documents from the package scan file."""
+        note = ('This interface was recorded by running the released package, not taken from '
+                'documentation in the package.')
+        if self.package_scan.descriptions_by:
+            note += (' Its descriptions were written by a language model '
+                     f"({self.package_scan.descriptions_by}) from the package's source code, "
+                     "and have not been reviewed by the package's maintainers.")
+        return note
 
     def read_executables(self, input_dir, found, loaded):
         """

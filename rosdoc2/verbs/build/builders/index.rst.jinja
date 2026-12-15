@@ -5,6 +5,10 @@
 
 {{ package.description }}
 
+{% if package_primary_type %}
+**Package type:** {{ package_primary_type }}{% if package_other_types %} (also {{ package_other_types | join(', ') }}){% endif %}
+
+{% endif %}
 
 .. toctree::
    :maxdepth: 2

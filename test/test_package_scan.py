@@ -1,0 +1,217 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from importlib import resources
+import logging
+import pathlib
+from types import SimpleNamespace
+
+from jinja2 import Template
+import pytest
+from rosdoc2.verbs.build.builders.nodl_builder import NodlBuilder
+from rosdoc2.verbs.build.package_scan import (
+    find_scan_file, load_package_scan, parse_package_scan)
+import yaml
+
+try:
+    import nodl_schema  # noqa: F401
+    HAVE_NODL_SCHEMA = True
+except ImportError:
+    HAVE_NODL_SCHEMA = False
+needs_nodl_schema = pytest.mark.skipif(
+    not HAVE_NODL_SCHEMA, reason='nodl_schema is not importable (needs a sourced ROS environment)')
+
+TALKER = {
+    'nodl_version': 2,
+    'description': 'Publishes chatter.\n\nOne message a second.',
+    'publishers': [{'name': '/chatter', 'type': 'std_msgs/msg/String',
+                    'qos': {'durability': 'VOLATILE', 'history': 'SYSTEM_DEFAULT',
+                            'liveliness': 'AUTOMATIC', 'reliability': 'RELIABLE'},
+                    'description': 'The messages.'}],
+}
+
+
+def scan_data(**changes):
+    data = {
+        'format_version': 1,
+        'package': 'my_pkg',
+        'source': {'path': 'repo/my_pkg', 'version': '1.2.3'},
+        'release': {'status': 'installed', 'version': '1.2.3-1noble'},
+        'primary_type': 'nodes',
+        'types': ['nodes', 'tools', 'launch/config'],
+        'type_evidence': {'nodes': ['1 executables started nodes: talker'],
+                          'tools': ['1 executables not seen starting a node: helper']},
+        'executables': [
+            {'name': 'helper', 'path': 'lib/my_pkg/helper', 'run': 'ros2 run my_pkg helper'},
+            {'name': 'talker', 'path': 'lib/my_pkg/talker', 'run': 'ros2 run my_pkg talker',
+             'nodes': ['talker.nodl.yaml']}],
+        'nodes': {'talker.nodl.yaml': {
+            'executables': [{'name': 'talker', 'node': '/talker'}], 'nodl': TALKER}},
+        'generated': {'descriptions': 'openrouter/anthropic/claude-haiku-5.5'},
+    }
+    data.update(changes)
+    return data
+
+
+def write_scan(directory, data, folder='repo/my_pkg', index=True):
+    path = pathlib.Path(directory) / folder / 'package_scan.yaml'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data))
+    if index:
+        (pathlib.Path(directory) / 'packages.yaml').write_text(yaml.safe_dump(
+            {'format_version': 1, 'packages': {data['package']: folder}}))
+    return path
+
+
+def make_context(tmp_path, info_dir, version='1.2.3', nodl_files=None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / 'package.xml').write_text('<package/>')
+    for name, content in (nodl_files or {}).items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    return SimpleNamespace(
+        configuration_file_path='<test>',
+        package=SimpleNamespace(name='my_pkg', version=version,
+                                filename=str(tmp_path / 'package.xml')),
+        tool_options=SimpleNamespace(package_info_directory=str(info_dir)),
+        use_nodl=True,
+    )
+
+
+def test_parse():
+    scan, warnings = parse_package_scan(scan_data(), 'x.yaml', 'my_pkg')
+    assert warnings == []
+    assert scan.primary_type == 'nodes'
+    assert scan.types == ('nodes', 'tools', 'launch/config')
+    assert scan.type_evidence['tools'] == ('1 executables not seen starting a node: helper',)
+    assert scan.source_version == '1.2.3'
+    assert [e['name'] for e in scan.executables] == ['helper', 'talker']
+    assert list(scan.nodes) == ['talker.nodl.yaml']
+    assert scan.descriptions_by == 'openrouter/anthropic/claude-haiku-5.5'
+
+
+def test_parse_problems():
+    assert parse_package_scan([], 'x', 'my_pkg')[0] is None
+    scan, warnings = parse_package_scan(scan_data(format_version=2), 'x', 'my_pkg')
+    assert scan is None and 'unsupported format_version 2' in warnings[0]
+    scan, warnings = parse_package_scan(scan_data(), 'x', 'other_pkg')
+    assert scan is None and "for package 'my_pkg', not 'other_pkg'" in warnings[0]
+
+    scan, warnings = parse_package_scan(scan_data(
+        types=['nodes', 'gizmos'], primary_type='gizmos',
+        nodes={'bad.nodl.yaml': {'executables': []}}, executables='talker'), 'x', 'my_pkg')
+    assert scan.types == ('nodes',)
+    assert scan.primary_type == ''
+    assert scan.nodes == {}
+    assert warnings == ['unknown package types gizmos', "unknown primary_type 'gizmos'",
+                        "expected 'executables' to be a list",
+                        "node 'bad.nodl.yaml': expected a 'nodl' document"]
+
+
+def test_find_with_index(tmp_path):
+    path = write_scan(tmp_path, scan_data(), folder='a/b/my_pkg')
+    assert find_scan_file(str(tmp_path), 'my_pkg') == str(path)
+    assert find_scan_file(str(tmp_path), 'other_pkg') is None
+
+
+def test_find_by_search(tmp_path):
+    write_scan(tmp_path, scan_data(package='other_pkg'), folder='x/other_pkg', index=False)
+    path = write_scan(tmp_path, scan_data(), folder='y/z', index=False)
+    assert find_scan_file(str(tmp_path), 'my_pkg') == str(path)
+    assert find_scan_file(str(tmp_path), 'missing') is None
+
+
+def test_load(tmp_path, caplog):
+    info = tmp_path / 'info'
+    write_scan(info, scan_data())
+    context = make_context(tmp_path, info, version='1.3.0')
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        scan = load_package_scan(context)
+    assert scan.primary_type == 'nodes'
+    assert 'was made from version 1.2.3 of my_pkg, but this is version 1.3.0' in caplog.text
+    assert load_package_scan(context) is scan  # read once
+
+
+def test_load_without_option(tmp_path):
+    context = make_context(tmp_path, '')
+    assert load_package_scan(context) is None
+    del context.tool_options
+    del context._package_scan
+    assert load_package_scan(context) is None
+
+
+def test_load_missing_directory(tmp_path, caplog):
+    context = make_context(tmp_path, tmp_path / 'missing')
+    assert load_package_scan(context) is None
+    assert 'does not exist' in caplog.text
+
+
+def render_index(**variables):
+    template = resources.files('rosdoc2.verbs.build.builders').joinpath(
+        'index.rst.jinja').read_text()
+    values = {'package': SimpleNamespace(name='my_pkg', description='A package.'),
+              'interface_counts': {'msg': 0, 'srv': 0, 'action': 0},
+              'package_depends': []}
+    values.update(variables)
+    return Template(template).render(values)
+
+
+def test_index_reports_type():
+    text = render_index(package_primary_type='nodes',
+                        package_other_types=['tools', 'launch/config'])
+    assert '**Package type:** nodes (also tools, launch/config)' in text
+    assert '**Package type:** interfaces\n' in render_index(
+        package_primary_type='interfaces', package_other_types=[])
+    assert 'Package type' not in render_index()
+
+
+@needs_nodl_schema
+def test_nodl_builder_uses_scan_nodes(tmp_path, caplog):
+    info = tmp_path / 'info'
+    write_scan(info, scan_data())
+    context = make_context(tmp_path / 'pkg', info)
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        output_dir = pathlib.Path(NodlBuilder('nodl', {}, context).build(
+            doc_build_folder=str(tmp_path / 'build'),
+            output_staging_directory=str(tmp_path / 'staging')))
+    assert 'Using 1 NoDL documents from the package scan file' in caplog.text
+    talker = (output_dir / 'talker.rst').read_text()
+    assert talker.startswith('.. Generated by rosdoc2 from the NoDL document '
+                             'talker.nodl.yaml in ')
+    assert 'This interface was recorded by running the released package\\,' in talker
+    assert r'\(openrouter\/anthropic\/claude\-haiku\-5\.5\)' in talker
+    assert 'Started by ``ros2 run my_pkg talker``, as node ``/talker``.' in talker
+    assert 'Publishes chatter\\.' in talker
+    assert '``/chatter``' in talker
+
+
+@needs_nodl_schema
+def test_nodl_builder_prefers_own_documents(tmp_path, caplog):
+    info = tmp_path / 'info'
+    write_scan(info, scan_data())
+    own = 'nodl_version: 2\ndescription: Written by the maintainers.\n' \
+        'publishers:\n  - name: /chatter\n    type: std_msgs/msg/String\n' \
+        '    qos: {durability: VOLATILE, history: SYSTEM_DEFAULT, liveliness: AUTOMATIC,\n' \
+        '          reliability: RELIABLE}\n'
+    context = make_context(tmp_path / 'pkg', info,
+                           nodl_files={'nodl/talker.nodl.yaml': own})
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        output_dir = pathlib.Path(NodlBuilder('nodl', {}, context).build(
+            doc_build_folder=str(tmp_path / 'build'),
+            output_staging_directory=str(tmp_path / 'staging')))
+    assert "Using the package's own NoDL document for 'talker'" in caplog.text
+    talker = (output_dir / 'talker.rst').read_text()
+    assert 'Written by the maintainers\\.' in talker
+    assert 'recorded by running the released package' not in talker
