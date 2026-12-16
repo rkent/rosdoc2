@@ -31,6 +31,7 @@ from ..collect_inventory_files import collect_inventory_files
 from ..config_rst import DOCNAME as CONFIG_DOCNAME, render_config_page
 from ..create_format_map_from_package import create_format_map_from_package
 from ..doxygen_toc_template import doxygen_toc_template
+from ..environment_rst import DOCNAME as ENVIRONMENT_DOCNAME, render_environment_page
 from ..executables_rst import render_executables_page
 from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
@@ -632,6 +633,7 @@ Index
         has_library = False
         has_config_files = False
         has_assets = False
+        has_environment = False
         launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
@@ -697,6 +699,13 @@ Index
                     f.write(page)
                 has_assets = True
                 logger.info(f"Documenting assets from '{package_scan.path}'")
+            page = render_environment_page(package_scan)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, ENVIRONMENT_DOCNAME + '.rst'),
+                          'w') as f:
+                    f.write(page)
+                has_environment = True
+                logger.info(f"Documenting environment variables from '{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -854,6 +863,7 @@ Index
             'has_library': has_library,
             'has_config_files': has_config_files,
             'has_assets': has_assets,
+            'has_environment': has_environment,
             'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),

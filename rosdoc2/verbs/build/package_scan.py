@@ -90,6 +90,8 @@ class PackageScan:
     config_files: Tuple[Dict[str, Any], ...] = ()
     # robot_models, semantic_models, worlds, sim_models, maps, files
     assets: Dict[str, Any] = field(default_factory=dict)
+    # {hook, variables: [{name, operation, value, if_exists}], script} per environment hook
+    environment: Tuple[Dict[str, Any], ...] = ()
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -210,6 +212,12 @@ def parse_package_scan(data: Any, path: str, package: str
         scan.assets = assets
     elif assets is not None:
         warnings.append("expected 'assets' to be a mapping")
+    environment = data.get('environment') or []
+    if isinstance(environment, list):
+        scan.environment = tuple(e for e in environment
+                                 if isinstance(e, dict) and isinstance(e.get('hook'), str))
+    else:
+        warnings.append("expected 'environment' to be a list")
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')
