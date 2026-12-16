@@ -27,6 +27,7 @@ import setuptools
 
 from ..builder import Builder
 from ..collect_inventory_files import collect_inventory_files
+from ..config_rst import DOCNAME as CONFIG_DOCNAME, render_config_page
 from ..create_format_map_from_package import create_format_map_from_package
 from ..doxygen_toc_template import doxygen_toc_template
 from ..executables_rst import render_executables_page
@@ -628,6 +629,7 @@ Index
         has_plugins = False
         has_launch_files = False
         has_library = False
+        has_config_files = False
         launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
@@ -678,6 +680,14 @@ Index
                     f.write(page)
                 has_library = True
                 logger.info(f"Documenting library usage from '{package_scan.path}'")
+            page = render_config_page(package_scan, node_pages, package_xml_directory)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, CONFIG_DOCNAME + '.rst'),
+                          'w') as f:
+                    f.write(page)
+                has_config_files = True
+                logger.info(f'Documenting {len(package_scan.config_files)} config files from '
+                            f"'{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -833,6 +843,7 @@ Index
             'has_plugins': has_plugins,
             'has_launch_files': has_launch_files,
             'has_library': has_library,
+            'has_config_files': has_config_files,
             'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
