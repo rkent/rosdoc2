@@ -84,6 +84,8 @@ class PackageScan:
     components: Tuple[str, ...] = ()
     # {name, path, run, loaded, arguments, nodes, includes, opaque} per launch file
     launch_files: Tuple[Dict[str, Any], ...] = ()
+    # how to use the package as a library: cmake, headers, python, pkg_config
+    library: Dict[str, Any] = field(default_factory=dict)
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -187,6 +189,11 @@ def parse_package_scan(data: Any, path: str, package: str
                                   and e['name'].strip())
     else:
         warnings.append("expected 'launch_files' to be a list")
+    library = data.get('library')
+    if isinstance(library, dict):
+        scan.library = library
+    elif library is not None:
+        warnings.append("expected 'library' to be a mapping")
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')

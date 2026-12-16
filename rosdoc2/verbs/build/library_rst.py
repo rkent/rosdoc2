@@ -1,0 +1,195 @@
+# Copyright 2026 Open Source Robotics Foundation, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""
+Render the Library Usage page from the ``library`` block of a package scan file.
+
+The block says how another package uses this one as a library (all keys optional)::
+
+    library:
+      cmake:
+        find_package: [tf2_ros]              # names of the installed CMake package configs
+        config: tf2_ros                      # the one to find_package
+        targets:                             # imported targets
+        - name: tf2_ros::tf2_ros
+          type: SHARED                       # SHARED, STATIC, INTERFACE, ...
+          main: true                         # shown in the target_link_libraries example
+          library: lib/libtf2_ros.so
+          loaded_at_run_time: true           # a plugin or component library
+        ament_target_dependencies: true      # exports libraries but no targets
+      headers:
+        include_dirs: [include/tf2_ros]      # under the install prefix
+        count: 16
+        files: [tf2_ros/buffer.hpp, ...]     # as written in #include
+      python:
+        modules: [tf2_ros]
+      pkg_config: [ompl]                     # pkg-config module names
+"""
+
+import re
+from typing import Any, Dict, List, Optional
+
+from .nodl.rst import escape, heading, literal
+from .package_scan import PackageScan
+
+PAGE_TITLE = 'Library Usage'
+DOCNAME = 'library'
+# Names that can go into a code block as they are.
+SAFE_NAME = re.compile(r'[\w:.+@/-]+')
+MAX_LISTED_HEADERS = 60
+
+
+def _list(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _names(value: Any) -> List[str]:
+    return [v for v in _list(value) if isinstance(v, str) and SAFE_NAME.fullmatch(v)]
+
+
+def _code(language: str, lines: List[str]) -> str:
+    return f'.. code-block:: {language}\n\n' + '\n'.join('   ' + line for line in lines)
+
+
+def _targets(cmake: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [t for t in _list(cmake.get('targets'))
+            if isinstance(t, dict) and isinstance(t.get('name'), str)
+            and SAFE_NAME.fullmatch(t['name'])]
+
+
+def _cmake_section(package: str, cmake: Dict[str, Any], pkg_config: List[str]) -> List[str]:
+    names = _names(cmake.get('find_package'))
+    targets = _targets(cmake)
+    if not names and not targets and not pkg_config:
+        return []
+    parts = [heading('CMake', '-')]
+    # Plain CMake projects may name their config after the project, not the ROS package.
+    config = cmake.get('config')
+    if not (isinstance(config, str) and config in names):
+        config = package if package in names else ''
+    lines = [f'find_package({config} REQUIRED)'] if config else []
+    linked = [t['name'] for t in targets if t.get('main')]
+    if linked:
+        lines.append(f'target_link_libraries(my_target PUBLIC {" ".join(linked)})')
+    elif cmake.get('ament_target_dependencies') and config:
+        lines.append(f'ament_target_dependencies(my_target {package})')
+    if lines:
+        parts.append(_code('cmake', lines))
+    others = [n for n in names if n != config]
+    if others:
+        parts.append(('It also installs the CMake package configurations ' if config else
+                      'It installs the CMake package configurations ')
+                     + ', '.join(literal(n) for n in others) + '.')
+    if cmake.get('ament_target_dependencies') and not linked:
+        parts.append('The package exports libraries or include directories, but no CMake '
+                     f'targets, so {literal("ament_target_dependencies")} adds them.')
+    if len(targets) > len(linked):
+        parts.append('Exported targets:')
+        items = []
+        for t in targets:
+            item = f'* {literal(t["name"])}'
+            notes = []
+            if isinstance(t.get('type'), str) and t['type'] != 'UNKNOWN':
+                notes.append(t['type'].lower())
+            if t.get('loaded_at_run_time'):
+                notes.append('a plugin or component library, loaded at run time')
+            if notes:
+                item += f' ({escape(", ".join(notes))})'
+            items.append(item)
+        parts.append('\n'.join(items))
+    if pkg_config:
+        parts.append('Without CMake, pkg-config finds it as '
+                     + ', '.join(literal(n) for n in pkg_config) + '.')
+    return parts
+
+
+def _example_header(package: str, files: List[str]) -> str:
+    for candidate in (f'{package}/{package}.hpp', f'{package}/{package}.h'):
+        if candidate in files:
+            return candidate
+    top = [f for f in files if f.count('/') == 1 and f.startswith(package + '/')]
+    return (top or [f for f in files if f.count('/') == 1] or files)[0]
+
+
+def _headers_section(package: str, headers: Dict[str, Any], cpp_api: str) -> List[str]:
+    files = _names(headers.get('files'))
+    if not files:
+        return []
+    parts = [heading('Headers', '-')]
+    parts.append(_code('cpp', [f'#include "{_example_header(package, files)}"']))
+    dirs = _names(headers.get('include_dirs'))
+    count = headers.get('count') if isinstance(headers.get('count'), int) else len(files)
+    text = (f'{count} header{"s" if count != 1 else ""}')
+    if dirs:
+        text += ', in ' + ', '.join(literal(d) for d in dirs) + ' under the install prefix'
+    if cpp_api:
+        text += f'. See also the :doc:`C++ API <{cpp_api}>`'
+    parts.append(text + '.')
+    shown = files
+    if len(files) > MAX_LISTED_HEADERS:
+        shown = [f for f in files if f.count('/') <= 1][:MAX_LISTED_HEADERS]
+    parts.append('\n'.join(f'* {literal(f)}' for f in shown))
+    if len(shown) < count:
+        parts.append(f'… and {count - len(shown)} more in subfolders.' if shown
+                     else f'{count} headers in all.')
+    return parts
+
+
+def _python_section(python: Dict[str, Any], python_api: str) -> List[str]:
+    modules = _names(python.get('modules'))
+    if not modules:
+        return []
+    parts = [heading('Python', '-'), _code('python', [f'import {m}' for m in modules])]
+    if python_api:
+        parts.append(f'See also the :doc:`Python API <{python_api}>`.')
+    return parts
+
+
+def render_library_page(scan: PackageScan, cpp_api: str = '', python_api: str = '',
+                        title: str = PAGE_TITLE) -> Optional[str]:
+    """
+    Return the rst of the Library Usage page, or None if the scan file has no library block.
+
+    :param cpp_api: docname of the package's C++ API page, if there is one, to link to.
+    :param python_api: docname of the package's Python API page, if there is one.
+    """
+    library = scan.library
+    if not library:
+        return None
+    package = scan.package
+    cmake = library.get('cmake') if isinstance(library.get('cmake'), dict) else {}
+    headers = library.get('headers') if isinstance(library.get('headers'), dict) else {}
+    python = library.get('python') if isinstance(library.get('python'), dict) else {}
+    pkg_config = _names(library.get('pkg_config'))
+    sections = (_cmake_section(package, cmake, pkg_config)
+                + _headers_section(package, headers, cpp_api)
+                + _python_section(python, python_api))
+    if not sections:
+        return None
+    version = f' (version {scan.release_version})' if scan.release_version else ''
+    kinds = [kind for kind, present in (
+        ('its CMake package configuration', bool(cmake or pkg_config)),
+        ('headers', bool(headers)), ('Python modules', bool(python))) if present]
+    listed = kinds[0] if len(kinds) == 1 else ', '.join(kinds[:-1]) + ' and ' + kinds[-1]
+    note = f'This was worked out from the files the released package{version} installs: ' \
+        f'{listed}.'
+
+    depend = 'depend' if (cmake or headers) else 'exec_depend'
+    parts = ['.. GENERATED_CONTENT by rosdoc2.verbs.build.library_rst.',
+             heading(title, '='), '.. note::\n\n   ' + escape(note),
+             f'To use {literal(package)} from another package, add it to that '
+             f"package's {literal('package.xml')}:",
+             _code('xml', [f'<{depend}>{package}</{depend}>']),
+             *sections]
+    return '\n\n'.join(parts) + '\n'

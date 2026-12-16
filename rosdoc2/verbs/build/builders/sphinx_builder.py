@@ -35,6 +35,7 @@ from ..generate_ros_package_dependencies import generate_ros_package_dependencie
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
 from ..launch_rst import render_launch_overview, render_launch_pages
+from ..library_rst import DOCNAME as LIBRARY_DOCNAME, render_library_page
 from ..package_repo_url import package_repo_url
 from ..package_scan import load_package_scan
 from ..plugins_rst import render_plugins_page
@@ -626,6 +627,7 @@ Index
         has_executables = False
         has_plugins = False
         has_launch_files = False
+        has_library = False
         launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
@@ -667,6 +669,15 @@ Index
                     '  ' + line for line in render_launch_overview(package_scan).splitlines())
                 logger.info(f'Documenting {len(package_scan.launch_files)} launch files from '
                             f"'{package_scan.path}'")
+            cpp_api = 'generated/index' if has_cpp and not self.build_context.disable_breathe \
+                else ''
+            page = render_library_page(package_scan, cpp_api=cpp_api)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, LIBRARY_DOCNAME + '.rst'),
+                          'w') as f:
+                    f.write(page)
+                has_library = True
+                logger.info(f"Documenting library usage from '{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -821,6 +832,7 @@ Index
             'has_executables': has_executables,
             'has_plugins': has_plugins,
             'has_launch_files': has_launch_files,
+            'has_library': has_library,
             'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
