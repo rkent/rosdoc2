@@ -88,6 +88,8 @@ class PackageScan:
     library: Dict[str, Any] = field(default_factory=dict)
     # {path, kind, source, nodes, launch_files} per installed config file
     config_files: Tuple[Dict[str, Any], ...] = ()
+    # robot_models, semantic_models, worlds, sim_models, maps, files
+    assets: Dict[str, Any] = field(default_factory=dict)
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -203,6 +205,11 @@ def parse_package_scan(data: Any, path: str, package: str
                                   and e['path'].strip())
     else:
         warnings.append("expected 'config_files' to be a list")
+    assets = data.get('assets')
+    if isinstance(assets, dict):
+        scan.assets = assets
+    elif assets is not None:
+        warnings.append("expected 'assets' to be a mapping")
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')

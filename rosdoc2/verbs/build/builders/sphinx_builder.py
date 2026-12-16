@@ -25,6 +25,7 @@ from jinja2 import Template
 import rosdistro
 import setuptools
 
+from ..assets_rst import DOCNAME as ASSETS_DOCNAME, render_assets_page
 from ..builder import Builder
 from ..collect_inventory_files import collect_inventory_files
 from ..config_rst import DOCNAME as CONFIG_DOCNAME, render_config_page
@@ -630,6 +631,7 @@ Index
         has_launch_files = False
         has_library = False
         has_config_files = False
+        has_assets = False
         launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
@@ -688,6 +690,13 @@ Index
                 has_config_files = True
                 logger.info(f'Documenting {len(package_scan.config_files)} config files from '
                             f"'{package_scan.path}'")
+            page = render_assets_page(package_scan)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, ASSETS_DOCNAME + '.rst'),
+                          'w') as f:
+                    f.write(page)
+                has_assets = True
+                logger.info(f"Documenting assets from '{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -844,6 +853,7 @@ Index
             'has_launch_files': has_launch_files,
             'has_library': has_library,
             'has_config_files': has_config_files,
+            'has_assets': has_assets,
             'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
