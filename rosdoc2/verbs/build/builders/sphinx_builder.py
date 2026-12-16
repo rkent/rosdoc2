@@ -27,6 +27,8 @@ import setuptools
 
 from ..assets_rst import DOCNAME as ASSETS_DOCNAME, render_assets_page
 from ..builder import Builder
+from ..cmake_functions_rst import DOCNAME as CMAKE_FUNCTIONS_DOCNAME, \
+    render_cmake_functions_page
 from ..collect_inventory_files import collect_inventory_files
 from ..config_rst import DOCNAME as CONFIG_DOCNAME, render_config_page
 from ..create_format_map_from_package import create_format_map_from_package
@@ -634,6 +636,7 @@ Index
         has_config_files = False
         has_assets = False
         has_environment = False
+        has_cmake_functions = False
         launch_overview = ''
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
@@ -706,6 +709,14 @@ Index
                     f.write(page)
                 has_environment = True
                 logger.info(f"Documenting environment variables from '{package_scan.path}'")
+            page = render_cmake_functions_page(package_scan)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory,
+                                       CMAKE_FUNCTIONS_DOCNAME + '.rst'), 'w') as f:
+                    f.write(page)
+                has_cmake_functions = True
+                logger.info(f'Documenting {len(package_scan.cmake_functions)} CMake functions '
+                            f"from '{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -864,6 +875,7 @@ Index
             'has_config_files': has_config_files,
             'has_assets': has_assets,
             'has_environment': has_environment,
+            'has_cmake_functions': has_cmake_functions,
             'launch_overview': launch_overview,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),

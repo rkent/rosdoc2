@@ -92,6 +92,9 @@ class PackageScan:
     assets: Dict[str, Any] = field(default_factory=dict)
     # {hook, variables: [{name, operation, value, if_exists}], script} per environment hook
     environment: Tuple[Dict[str, Any], ...] = ()
+    # {name, kind, file, find_package, params, options, one_value, multi_value,
+    #  description, public, internal} per CMake function or macro
+    cmake_functions: Tuple[Dict[str, Any], ...] = ()
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -218,6 +221,12 @@ def parse_package_scan(data: Any, path: str, package: str
                                  if isinstance(e, dict) and isinstance(e.get('hook'), str))
     else:
         warnings.append("expected 'environment' to be a list")
+    cmake_functions = data.get('cmake_functions') or []
+    if isinstance(cmake_functions, list):
+        scan.cmake_functions = tuple(f for f in cmake_functions
+                                     if isinstance(f, dict) and isinstance(f.get('name'), str))
+    else:
+        warnings.append("expected 'cmake_functions' to be a list")
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')
