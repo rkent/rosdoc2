@@ -47,7 +47,7 @@ def esc_backslash(path):
 # Stylesheet added to the sphinx_rtd_theme pages rosdoc2 builds.
 rosdoc2_css = """\
 .wy-nav-content {
-    max-width: 1200px;
+    max-width: 1000px;
 }
 """
 
