@@ -40,10 +40,10 @@ from ..generate_ros_package_dependencies import generate_ros_package_dependencie
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
 from ..launch_rst import render_launch_overview, render_launch_pages
-from ..library_rst import DOCNAME as LIBRARY_DOCNAME, render_library_page
+from ..library_rst import DOCNAME as LIBRARY_DOCNAME, exhale_file_pages, render_library_page
 from ..package_repo_url import package_repo_url
 from ..package_scan import load_package_scan
-from ..plugins_rst import render_plugins_page
+from ..plugins_rst import page_title as plugins_page_title, render_plugins_page
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
 logger = logging.getLogger('rosdoc2')
@@ -631,6 +631,7 @@ Index
         # Write the Executables page from the package scan file, if it lists executables.
         has_executables = False
         has_plugins = False
+        plugins_title = ''
         has_launch_files = False
         has_library = False
         has_config_files = False
@@ -661,6 +662,7 @@ Index
                 with open(os.path.join(wrapped_sphinx_directory, 'plugins.rst'), 'w') as f:
                     f.write(page)
                 has_plugins = True
+                plugins_title = plugins_page_title(package_scan)
                 logger.info(f'Documenting {len(package_scan.plugins)} plugins and '
                             f'{len(package_scan.components)} components from '
                             f"'{package_scan.path}'")
@@ -680,7 +682,9 @@ Index
                             f"'{package_scan.path}'")
             cpp_api = 'generated/index' if has_cpp and not self.build_context.disable_breathe \
                 else ''
-            page = render_library_page(package_scan, cpp_api=cpp_api)
+            file_pages = exhale_file_pages(self.doxygen_xml_directory) \
+                if cpp_api and package_scan.library else {}
+            page = render_library_page(package_scan, cpp_api=cpp_api, file_pages=file_pages)
             if page is not None:
                 with open(os.path.join(wrapped_sphinx_directory, LIBRARY_DOCNAME + '.rst'),
                           'w') as f:
@@ -870,6 +874,7 @@ Index
             'has_nodl': has_nodl,
             'has_executables': has_executables,
             'has_plugins': has_plugins,
+            'plugins_title': plugins_title,
             'has_launch_files': has_launch_files,
             'has_library': has_library,
             'has_config_files': has_config_files,

@@ -17,7 +17,7 @@
 from docutils.core import publish_doctree
 from docutils.utils import Reporter
 from rosdoc2.verbs.build.package_scan import PackageScan, parse_package_scan
-from rosdoc2.verbs.build.plugins_rst import render_plugins_page
+from rosdoc2.verbs.build.plugins_rst import page_title, render_plugins_page
 
 GOAL = {'type': 'demo::SimpleGoalChecker', 'name': 'demo::SimpleGoalChecker',
         'base_class': 'nav2_core::GoalChecker', 'description': 'Checks the *goal* window.',
@@ -54,7 +54,7 @@ def test_page():
     """Plugins are grouped by host and base class; components get their own section."""
     page = render_plugins_page(make_scan([DISPLAY, GOAL, PROGRESS, VERB, RQT],
                                          ['demo::Server']))
-    assert 'Plugins\n=======' in page
+    assert 'Plugins and Components\n======================' in page
     assert 'version 1\\.0' in page
     assert 'language model' not in page
     # hosts in name order
@@ -81,10 +81,22 @@ def test_page():
 def test_components_only():
     """A package with only components still gets the page."""
     page = render_plugins_page(make_scan(components=['demo::Server']))
-    assert 'Components\n----------' in page
+    assert page_title(make_scan(components=['demo::Server'])) == 'Components'
+    assert 'Components\n==========' in page
+    assert '----------' not in page
     assert 'These components were found' in page
     assert 'plugin description files' not in page
     parse(page)
+
+
+def test_page_title():
+    """The title says what the page lists."""
+    assert page_title(make_scan([DISPLAY])) == 'Plugins'
+    assert page_title(make_scan(components=['demo::Server'])) == 'Components'
+    assert page_title(make_scan([DISPLAY], ['demo::Server'])) == 'Plugins and Components'
+    page = render_plugins_page(make_scan([DISPLAY]))
+    assert page.split('\n\n')[1] == 'Plugins\n======='
+    assert 'Components' not in page
 
 
 def test_parse_plugins_and_components():

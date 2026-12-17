@@ -37,8 +37,10 @@ The block says how another package uses this one as a library (all keys optional
       pkg_config: [ompl]                     # pkg-config module names
 """
 
+import os
 import re
 from typing import Any, Dict, List, Optional
+import xml.etree.ElementTree as ElementTree
 
 from .nodl.rst import escape, heading, literal
 from .package_scan import PackageScan
@@ -48,6 +50,52 @@ DOCNAME = 'library'
 # Names that can go into a code block as they are.
 SAFE_NAME = re.compile(r'[\w:.+@/-]+')
 MAX_LISTED_HEADERS = 60
+# Folder of Exhale's generated C++ API pages (exhale_args containmentFolder).
+EXHALE_FOLDER = 'generated'
+
+
+def exhale_file_pages(doxygen_xml_directory: str) -> Dict[str, str]:
+    """
+    Return {file location: docname of Exhale's page for it} for the files Doxygen read.
+
+    The location is the path Doxygen records, relative to its STRIP_FROM_PATH (the
+    package folder for rosdoc2's default Doxyfile), e.g.
+    include/camera_info_manager/camera_info_manager.hpp; Exhale names the page after it
+    (exhale.graph.ExhaleRoot.initializeNodeFilenameAndLink).
+    """
+    pages = {}
+    try:
+        index = ElementTree.parse(os.path.join(doxygen_xml_directory, 'index.xml'))
+    except (OSError, ElementTree.ParseError):
+        return pages
+    for compound in index.getroot().iter('compound'):
+        if compound.get('kind') != 'file':
+            continue
+        path = os.path.join(doxygen_xml_directory, compound.get('refid', '') + '.xml')
+        try:
+            location = ElementTree.parse(path).getroot().find('compounddef/location')
+        except (OSError, ElementTree.ParseError):
+            continue
+        name = location.get('file') if location is not None else None
+        if name:
+            unique = name.replace(':', '_').replace(os.sep, '_').replace(' ', '_')
+            pages[name] = f'{EXHALE_FOLDER}/file_{unique}'
+    return pages
+
+
+def header_pages(headers: List[str], file_pages: Dict[str, str]) -> Dict[str, str]:
+    """
+    Return {header: docname} for the headers (paths as #include'd) that have a file page.
+
+    A header matches the file location that ends with it, the shortest if several do.
+    """
+    out = {}
+    for header in headers:
+        matches = [loc for loc in file_pages
+                   if loc == header or loc.endswith('/' + header)]
+        if matches:
+            out[header] = file_pages[min(matches, key=len)]
+    return out
 
 
 def _list(value: Any) -> List[Any]:
@@ -122,7 +170,14 @@ def _example_header(package: str, files: List[str]) -> str:
     return (top or [f for f in files if f.count('/') == 1] or files)[0]
 
 
-def _headers_section(package: str, headers: Dict[str, Any], cpp_api: str) -> List[str]:
+def _header_item(header: str, pages: Dict[str, str]) -> str:
+    if header in pages and SAFE_NAME.fullmatch(header):
+        return f'* :doc:`{header} <{pages[header]}>`'
+    return f'* {literal(header)}'
+
+
+def _headers_section(package: str, headers: Dict[str, Any], cpp_api: str,
+                     pages: Dict[str, str]) -> List[str]:
     files = _names(headers.get('files'))
     if not files:
         return []
@@ -139,7 +194,7 @@ def _headers_section(package: str, headers: Dict[str, Any], cpp_api: str) -> Lis
     shown = files
     if len(files) > MAX_LISTED_HEADERS:
         shown = [f for f in files if f.count('/') <= 1][:MAX_LISTED_HEADERS]
-    parts.append('\n'.join(f'* {literal(f)}' for f in shown))
+    parts.append('\n'.join(_header_item(f, pages) for f in shown))
     if len(shown) < count:
         parts.append(f'… and {count - len(shown)} more in subfolders.' if shown
                      else f'{count} headers in all.')
@@ -157,12 +212,15 @@ def _python_section(python: Dict[str, Any], python_api: str) -> List[str]:
 
 
 def render_library_page(scan: PackageScan, cpp_api: str = '', python_api: str = '',
-                        title: str = PAGE_TITLE) -> Optional[str]:
+                        title: str = PAGE_TITLE,
+                        file_pages: Optional[Dict[str, str]] = None) -> Optional[str]:
     """
     Return the rst of the Library Usage page, or None if the scan file has no library block.
 
     :param cpp_api: docname of the package's C++ API page, if there is one, to link to.
     :param python_api: docname of the package's Python API page, if there is one.
+    :param file_pages: {file location: docname} of the C++ API's file pages
+        (exhale_file_pages), to link the headers listed to.
     """
     library = scan.library
     if not library:
@@ -173,7 +231,8 @@ def render_library_page(scan: PackageScan, cpp_api: str = '', python_api: str = 
     python = library.get('python') if isinstance(library.get('python'), dict) else {}
     pkg_config = _names(library.get('pkg_config'))
     sections = (_cmake_section(package, cmake, pkg_config)
-                + _headers_section(package, headers, cpp_api)
+                + _headers_section(package, headers, cpp_api,
+                                   header_pages(_names(headers.get('files')), file_pages or {}))
                 + _python_section(python, python_api))
     if not sections:
         return None

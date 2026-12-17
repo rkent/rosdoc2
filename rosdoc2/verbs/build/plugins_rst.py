@@ -35,6 +35,7 @@ from .nodl.rst import escape, heading, literal
 from .package_scan import PackageScan
 
 PAGE_TITLE = 'Plugins'
+
 MECHANISM_TEXT = {
     'pluginlib': 'Loaded with pluginlib by {host}.',
     'package.xml export': "Loaded by {host}, which finds them through this package's "
@@ -46,6 +47,15 @@ MECHANISM_TEXT = {
 
 def _text(value: Any) -> str:
     return ' '.join(value.split()) if isinstance(value, str) else ''
+
+
+def page_title(scan: PackageScan) -> str:
+    """Return the page's title: Plugins, Components, or Plugins and Components."""
+    plugins = any(_text(p.get('type')) for p in scan.plugins)
+    components = any(c.strip() for c in scan.components)
+    if plugins and components:
+        return 'Plugins and Components'
+    return 'Components' if components else PAGE_TITLE
 
 
 def _plugin_line(plugin: Dict[str, Any]) -> str:
@@ -102,11 +112,12 @@ def _component_item(cls: str, scan: PackageScan, node_pages: Collection[str]) ->
 
 
 def render_plugins_page(scan: PackageScan, node_pages: Collection[str] = (),
-                        title: str = PAGE_TITLE) -> Optional[str]:
+                        title: Optional[str] = None) -> Optional[str]:
     """Return the rst of the Plugins page, or None if the scan file lists no plugins.
 
     :param node_pages: docnames (under node_interfaces/) of the node pages that exist, for
         links from the components to the nodes they create.
+    :param title: the page title; page_title(scan) by default.
     """
     plugins = [p for p in scan.plugins if _text(p.get('type'))]
     components = [c for c in scan.components if c.strip()]
@@ -120,7 +131,7 @@ def render_plugins_page(scan: PackageScan, node_pages: Collection[str] = (),
     else:
         note = f'These components were found by installing the released package{version}.'
     parts = ['.. GENERATED_CONTENT by rosdoc2.verbs.build.plugins_rst.',
-             heading(title, '='), '.. note::\n\n   ' + escape(note)]
+             heading(title or page_title(scan), '='), '.. note::\n\n   ' + escape(note)]
 
     by_host: Dict[str, List[Dict[str, Any]]] = {}
     for plugin in plugins:
@@ -129,7 +140,8 @@ def render_plugins_page(scan: PackageScan, node_pages: Collection[str] = (),
         parts.append(_host_section(host, by_host[host]))
 
     if components:
-        parts.append(heading('Components', '-'))
+        if plugins:  # with only components, the page title says it
+            parts.append(heading('Components', '-'))
         parts.append('Composable nodes. Load one into a running component container with '
                      f'{literal(f"ros2 component load <container> {scan.package} <class>")}.')
         parts.append('\n'.join(_component_item(c, scan, node_pages) for c in components))

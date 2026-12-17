@@ -34,7 +34,7 @@
 {% if has_config_files %}   Config Files <config_files>{% endif %}
 {% if has_assets %}   Assets <assets>{% endif %}
 {% if has_environment %}   Environment Variables <environment>{% endif %}
-{% if has_plugins %}   Plugins <plugins>{% endif %}
+{% if has_plugins %}   {{ plugins_title }} <plugins>{% endif %}
 
 {% if show_doxygen_html and has_cpp %}
 * `C++ API (Doxygen) <generated/doxygen/html/>`_

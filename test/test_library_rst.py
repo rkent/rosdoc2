@@ -16,7 +16,7 @@
 
 from docutils.core import publish_doctree
 from docutils.utils import Reporter
-from rosdoc2.verbs.build.library_rst import render_library_page
+from rosdoc2.verbs.build.library_rst import exhale_file_pages, header_pages, render_library_page
 from rosdoc2.verbs.build.package_scan import PackageScan, parse_package_scan
 
 LIBRARY = {
@@ -66,6 +66,43 @@ def test_page():
     assert ':doc:`C++ API <generated/index>`' in page
     assert 'import demo' in page
     assert 'pkg-config finds it as ``demo``' in page
+
+
+DOXYGEN_FILE = """<?xml version='1.0'?>
+<doxygen><compounddef id="{refid}" kind="file"><compoundname>{name}</compoundname>
+<location file="{location}"/></compounddef></doxygen>
+"""
+
+
+def test_exhale_file_pages(tmp_path):
+    """File locations from Doxygen's XML give Exhale's page names."""
+    files = {'demo_8hpp': 'include/demo/demo.hpp', 'impl_8hpp': 'include/demo/detail/impl.hpp'}
+    (tmp_path / 'index.xml').write_text(
+        '<doxygenindex>' + ''.join(
+            f'<compound refid="{r}" kind="file"><name>{loc.rsplit("/", 1)[-1]}</name>'
+            '</compound>' for r, loc in files.items())
+        + '<compound refid="classdemo" kind="class"><name>demo::Demo</name></compound>'
+        '</doxygenindex>')
+    for refid, location in files.items():
+        (tmp_path / f'{refid}.xml').write_text(DOXYGEN_FILE.format(
+            refid=refid, name=location.rsplit('/', 1)[-1], location=location))
+    pages = exhale_file_pages(str(tmp_path))
+    assert pages == {
+        'include/demo/demo.hpp': 'generated/file_include_demo_demo.hpp',
+        'include/demo/detail/impl.hpp': 'generated/file_include_demo_detail_impl.hpp'}
+    assert exhale_file_pages(str(tmp_path / 'missing')) == {}
+    assert header_pages(['demo/demo.hpp', 'demo/buffer.hpp', 'detail/impl.hpp'], pages) == {
+        'demo/demo.hpp': 'generated/file_include_demo_demo.hpp',
+        'detail/impl.hpp': 'generated/file_include_demo_detail_impl.hpp'}
+
+
+def test_header_links():
+    """Headers with a C++ API file page are linked to it."""
+    page = render_library_page(make_scan(LIBRARY), cpp_api='generated/index', file_pages={
+        'include/demo/demo.hpp': 'generated/file_include_demo_demo.hpp'})
+    parse(page)
+    assert '* :doc:`demo/demo.hpp <generated/file_include_demo_demo.hpp>`' in page
+    assert '* ``demo/buffer.hpp``' in page
 
 
 def test_ament_target_dependencies():
