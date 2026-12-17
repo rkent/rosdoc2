@@ -33,7 +33,7 @@ Without that option the documentation shows only what the scan found.
    source: {version: 0.33.5}           # package.xml version that was scanned
    release: {status: installed, version: 0.33.5-1noble.20250101.000000}
    primary_type: nodes
-   types: [nodes, tools, launch/config]
+   types: [nodes, tools, launch, config]
    type_evidence: {nodes: ['...'], ...}
    executables:
    - name: talker
@@ -83,9 +83,10 @@ ENDPOINT_KINDS = ('publishers', 'subscriptions', 'service_servers', 'service_cli
                   'action_servers', 'action_clients')
 
 # Package types, in the order they are listed.
+# 'launch/config' is the single type older scan files have for launch and config.
 PACKAGE_TYPES = ('interfaces', 'library', 'nodes', 'components', 'plugins', 'tools',
-                 'launch/config', 'description/assets', 'build tooling', 'vendor',
-                 'metapackage', 'empty')
+                 'launch', 'config', 'launch/config', 'description/assets', 'build tooling',
+                 'vendor', 'metapackage', 'empty')
 
 
 @dataclass

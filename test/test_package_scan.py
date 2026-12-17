@@ -49,7 +49,7 @@ def scan_data(**changes):
         'source': {'path': 'repo/my_pkg', 'version': '1.2.3'},
         'release': {'status': 'installed', 'version': '1.2.3-1noble'},
         'primary_type': 'nodes',
-        'types': ['nodes', 'tools', 'launch/config'],
+        'types': ['nodes', 'tools', 'launch', 'config'],
         'type_evidence': {'nodes': ['1 executables started nodes: talker'],
                           'tools': ['1 executables not seen starting a node: helper']},
         'executables': [
@@ -94,7 +94,7 @@ def test_parse():
     scan, warnings = parse_package_scan(scan_data(), 'x.yaml', 'my_pkg')
     assert warnings == []
     assert scan.primary_type == 'nodes'
-    assert scan.types == ('nodes', 'tools', 'launch/config')
+    assert scan.types == ('nodes', 'tools', 'launch', 'config')
     assert scan.type_evidence['tools'] == ('1 executables not seen starting a node: helper',)
     assert scan.source_version == '1.2.3'
     assert [e['name'] for e in scan.executables] == ['helper', 'talker']
@@ -270,8 +270,8 @@ def render_index(**variables):
 
 def test_index_reports_type():
     text = render_index(package_primary_type='nodes',
-                        package_other_types=['tools', 'launch/config'])
-    assert '**Package type:** nodes (also tools, launch/config)' in text
+                        package_other_types=['tools', 'launch', 'config'])
+    assert '**Package type:** nodes (also tools, launch, config)' in text
     assert '**Package type:** interfaces\n' in render_index(
         package_primary_type='interfaces', package_other_types=[])
     assert 'Package type' not in render_index()
