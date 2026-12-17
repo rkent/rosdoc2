@@ -45,6 +45,7 @@ from ..package_repo_url import package_repo_url
 from ..package_scan import load_package_scan
 from ..plugins_rst import page_title as plugins_page_title, render_plugins_page
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
+from ..vendor_rst import DOCNAME as VENDOR_DOCNAME, render_vendor_page
 
 logger = logging.getLogger('rosdoc2')
 
@@ -639,6 +640,7 @@ Index
         has_environment = False
         has_cmake_functions = False
         launch_overview = ''
+        has_vendor = False
         package_scan = load_package_scan(self.build_context)
         if package_scan is not None:
             node_dir = os.path.join(wrapped_sphinx_directory, 'node_interfaces')
@@ -699,7 +701,7 @@ Index
                 has_config_files = True
                 logger.info(f'Documenting {len(package_scan.config_files)} config files from '
                             f"'{package_scan.path}'")
-            page = render_assets_page(package_scan)
+            page = render_assets_page(package_scan, package_xml_directory)
             if page is not None:
                 with open(os.path.join(wrapped_sphinx_directory, ASSETS_DOCNAME + '.rst'),
                           'w') as f:
@@ -713,7 +715,12 @@ Index
                     f.write(page)
                 has_environment = True
                 logger.info(f"Documenting environment variables from '{package_scan.path}'")
-            page = render_cmake_functions_page(package_scan)
+            # A package that documents its CMake with CMinx has its authors' own CMake API
+            # pages; the scan's CMake Functions page would repeat them.
+            page = render_cmake_functions_page(package_scan) if not has_cmake else None
+            if has_cmake and package_scan.cmake_functions:
+                logger.info('Not writing the CMake Functions page: the package has a CMake '
+                            'API from cminx')
             if page is not None:
                 with open(os.path.join(wrapped_sphinx_directory,
                                        CMAKE_FUNCTIONS_DOCNAME + '.rst'), 'w') as f:
@@ -721,6 +728,13 @@ Index
                 has_cmake_functions = True
                 logger.info(f'Documenting {len(package_scan.cmake_functions)} CMake functions '
                             f"from '{package_scan.path}'")
+            page = render_vendor_page(package_scan, has_library)
+            if page is not None:
+                with open(os.path.join(wrapped_sphinx_directory, VENDOR_DOCNAME + '.rst'),
+                          'w') as f:
+                    f.write(page)
+                has_vendor = True
+                logger.info(f"Documenting the vendored library from '{package_scan.path}'")
 
         # Generate rst documents for interfaces
         interface_counts = generate_interface_docs(
@@ -882,6 +896,7 @@ Index
             'has_environment': has_environment,
             'has_cmake_functions': has_cmake_functions,
             'launch_overview': launch_overview,
+            'has_vendor': has_vendor,
             'has_cpp': has_cpp,
             'has_standard_docs': bool(standard_docs),
             'has_documentation': bool(doc_directories),

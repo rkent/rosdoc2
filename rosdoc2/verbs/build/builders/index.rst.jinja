@@ -14,6 +14,7 @@
    :maxdepth: 2
 
    Links <__links>
+{% if has_vendor %}   Vendored Library <vendor>{% endif %}
 {% if has_library %}   Library Usage <library>{% endif %}
 {% if has_python %}   Python API <modules>{% endif %}
 {% if has_cpp and not disable_breathe %}   C++ API <generated/index>{% endif %}

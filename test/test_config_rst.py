@@ -65,7 +65,7 @@ def test_page(tmp_path):
         page.index('Other Configuration Files')
     assert '``$(find-pkg-share demo)/config/params.yaml``' in page
     assert ':doc:`/talker </node_interfaces/talker>`: 2 parameters' in page
-    assert '* every node: 1 parameter' in page
+    assert '* any node that loads it: 1 parameter' in page
     assert ':doc:`launch/demo.launch.py </launch_files/launch/demo_launch_py>`' in page
     assert '``launch/missing.launch.py``' in page
     # The parameter file is shown, so its parameter names are not listed.

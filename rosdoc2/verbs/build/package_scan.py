@@ -123,6 +123,9 @@ class PackageScan:
     # {name, kind, file, find_package, params, options, one_value, multi_value,
     #  description, public, internal} per CMake function or macro
     cmake_functions: Tuple[Dict[str, Any], ...] = ()
+    # for vendor packages: mechanism, upstream [{url, version, patches, ...}],
+    # find_package, bundled, bundled_files, bundled_in, cmake_configs, system_depends
+    vendor: Dict[str, Any] = field(default_factory=dict)
 
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
@@ -355,6 +358,12 @@ def parse_package_scan(data: Any, path: str, package: str
                                      if isinstance(f, dict) and isinstance(f.get('name'), str))
     else:
         warnings.append("expected 'cmake_functions' to be a list")
+
+    vendor = data.get('vendor')
+    if isinstance(vendor, dict):
+        scan.vendor = vendor
+    elif vendor is not None:
+        warnings.append("expected 'vendor' to be a mapping")
 
     generated = data.get('generated') if isinstance(data.get('generated'), dict) else {}
     scan.descriptions_by = str(generated.get('descriptions') or '')

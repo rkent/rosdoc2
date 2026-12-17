@@ -116,6 +116,57 @@ def _targets(cmake: Dict[str, Any]) -> List[Dict[str, Any]]:
             and SAFE_NAME.fullmatch(t['name'])]
 
 
+def _other_configs(package: str, config: str, others: List[str],
+                   kinds: Dict[str, Any]) -> str:
+    """Return rst saying what the configs other than the one to find are for."""
+    kinds = kinds if isinstance(kinds, dict) else {}
+
+    def kind(name):
+        k = kinds.get(name)
+        return k if isinstance(k, dict) and isinstance(k.get('kind'), str) else {}
+    items = []
+    components: Dict[str, List[str]] = {}
+    for name in others:
+        k = kind(name)
+        of = k.get('of') if isinstance(k.get('of'), str) else ''
+        if k.get('kind') == 'component' and of and isinstance(k.get('component'), str):
+            components.setdefault(of, []).append(k['component'])
+    for of, parts in components.items():
+        example = literal(f'find_package({of} COMPONENTS {parts[0]})')
+        configs = ', '.join(literal(f'{of}-{p}') for p in parts)
+        if len(parts) == 1:
+            items.append(f'* Component of {literal(of)}: {literal(parts[0])} (configuration '
+                         f'{configs}). Load it with {example}.')
+        else:
+            items.append(f'* Components of {literal(of)}: '
+                         + ', '.join(literal(p) for p in parts)
+                         + f' (configurations {configs}). Load one with {example}.')
+    plain = []
+    for name in others:
+        k = kind(name)
+        of = k.get('of') if isinstance(k.get('of'), str) else ''
+        if k.get('kind') == 'component' and of and isinstance(k.get('component'), str):
+            continue
+        if k.get('kind') == 'all' and of:
+            items.append(f'* {literal(name)}: {literal(of)} with all its components.')
+        elif k.get('kind') == 'alias' and of:
+            items.append(f'* {literal(name)}: an alias with no targets of its own; it finds '
+                         f'{literal(of)}.')
+        elif k.get('kind') == 'ament':
+            text = f"* {literal(name)}: the package's own ament configuration"
+            if config:
+                text += f"; {literal(config)} is the one with the library's targets"
+            items.append(text + '.')
+        else:
+            plain.append(name)
+    if plain and not items:
+        return ('It also installs the CMake package configurations '
+                + ', '.join(literal(n) for n in plain) + '.')
+    if plain:
+        items.append('* Other configurations: ' + ', '.join(literal(n) for n in plain) + '.')
+    return 'Other CMake package configurations it installs:\n\n' + '\n'.join(items)
+
+
 def _cmake_section(package: str, cmake: Dict[str, Any], pkg_config: List[str]) -> List[str]:
     names = _names(cmake.get('find_package'))
     targets = _targets(cmake)
@@ -135,9 +186,10 @@ def _cmake_section(package: str, cmake: Dict[str, Any], pkg_config: List[str]) -
     if lines:
         parts.append(_code('cmake', lines))
     others = [n for n in names if n != config]
-    if others:
-        parts.append(('It also installs the CMake package configurations ' if config else
-                      'It installs the CMake package configurations ')
+    if others and config:
+        parts.append(_other_configs(package, config, others, cmake.get('config_kinds')))
+    elif others:
+        parts.append('It installs the CMake package configurations '
                      + ', '.join(literal(n) for n in others) + '.')
     if cmake.get('ament_target_dependencies') and not linked:
         parts.append('The package exports libraries or include directories, but no CMake '

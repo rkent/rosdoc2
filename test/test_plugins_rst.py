@@ -89,6 +89,19 @@ def test_components_only():
     parse(page)
 
 
+def test_pytest_plugins():
+    """The pytest plugins get a section of their own."""
+    plugin = {'name': 'demo', 'type': 'demo.pytest_marker', 'base_class': '',
+              'description': '', 'host': 'pytest11', 'library': '',
+              'mechanism': 'entry point'}
+    page = render_plugins_page(make_scan([plugin]))
+    parse(page)
+    assert 'pytest\n------' in page
+    assert 'pytest loads them in every test run' in page
+    assert '* ``demo`` (``demo.pytest_marker``)' in page
+    assert 'Python entry points in the group' not in page
+
+
 def test_page_title():
     """The title says what the page lists."""
     assert page_title(make_scan([DISPLAY])) == 'Plugins'

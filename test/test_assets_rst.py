@@ -124,6 +124,28 @@ def test_urdf_uses_cat():
     assert '"$(cat $(ros2 pkg prefix --share demo)/urdf/demo.urdf)"' in page
 
 
+def test_model_sources(tmp_path):
+    """Short model files are shown from the package source, in place of their arguments."""
+    (tmp_path / 'urdf').mkdir()
+    (tmp_path / 'urdf' / 'demo.urdf.xacro').write_text(
+        '<robot xmlns:xacro="http://wiki.ros.org/xacro" name="demo">\n'
+        '  <xacro:arg name="arm" default="ur5e"/>\n'
+        '  <xacro:arm prefix=""/>\n</robot>\n')
+    (tmp_path / 'urdf' / 'arm_macro.xacro').write_text('x\n' * 1000)  # too long to show
+    models = [dict(MODEL, source='urdf/demo.urdf.xacro'),
+              dict(MACROS, source='urdf/arm_macro.xacro'),
+              dict(MODEL, path='urdf/gone.urdf.xacro', source='urdf/gone.urdf.xacro')]
+    page = render_assets_page(make_scan({'robot_models': models}), str(tmp_path))
+    parse(page)
+    assert '.. code-block:: xml\n   :force:\n\n   <robot xmlns:xacro' in page
+    assert '   <xacro:arm prefix=""/>' in page
+    # shown models do not list their arguments again; the others keep their lists
+    assert page.count('xacro arguments:') == 1
+    assert 'Macros and their parameters:' in page
+    # the expanded tree is still shown
+    assert 'base_footprint' in page
+
+
 def test_parse_assets():
     """The scan file's assets block is read."""
     data = {'format_version': 1, 'package': 'demo', 'assets': ASSETS}

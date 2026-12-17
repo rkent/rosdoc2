@@ -128,6 +128,34 @@ def test_other_config_name():
     assert '* ``Demo::test`` (static)' in page
 
 
+def test_config_kinds():
+    """Components, all-components, alias and ament configs are each explained."""
+    page = render_library_page(PackageScan(
+        path='/scan/package_scan.yaml', package='gz_math_vendor', release_version='1.0',
+        library={'cmake': {
+            'find_package': ['gz-math', 'gz-math7', 'gz-math7-all', 'gz-math7-eigen3',
+                             'gz-math7-io', 'gz_math_vendor', 'Extra'],
+            'config': 'gz-math7',
+            'config_kinds': {
+                'gz-math': {'kind': 'alias', 'of': 'gz-math7'},
+                'gz-math7-all': {'kind': 'all', 'of': 'gz-math7'},
+                'gz-math7-eigen3': {'kind': 'component', 'of': 'gz-math7',
+                                    'component': 'eigen3'},
+                'gz-math7-io': {'kind': 'component', 'of': 'gz-math7', 'component': 'io'},
+                'gz_math_vendor': {'kind': 'ament', 'of': 'gz-math7'}},
+            'targets': [{'name': 'gz-math7::gz-math7', 'type': 'SHARED', 'main': True}]}}))
+    parse(page)
+    assert 'Other CMake package configurations it installs:\n\n' in page
+    assert '* Components of ``gz-math7``: ``eigen3``, ``io`` (configurations ' \
+        '``gz-math7-eigen3``, ``gz-math7-io``). Load one with ' \
+        '``find_package(gz-math7 COMPONENTS eigen3)``.' in page
+    assert '* ``gz-math``: an alias with no targets of its own; it finds ``gz-math7``.' in page
+    assert '* ``gz-math7-all``: ``gz-math7`` with all its components.' in page
+    assert "* ``gz_math_vendor``: the package's own ament configuration; ``gz-math7`` is " \
+        "the one with the library's targets." in page
+    assert '* Other configurations: ``Extra``.' in page
+
+
 def test_unclear_config():
     """Without a clear config or main target, the configs and targets are only listed."""
     page = render_library_page(make_scan({'cmake': {

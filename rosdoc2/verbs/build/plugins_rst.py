@@ -43,6 +43,12 @@ MECHANISM_TEXT = {
     'entry point': 'Python entry points in the group {host}.',
     'ament index': 'Registered in the ament index as {host} resources.',
 }
+# Hosts with a title and text of their own, in place of the mechanism's.
+HOSTS = {
+    'pytest11': ('pytest', 'pytest plugins (entry point group ``pytest11``): pytest loads '
+                 'them in every test run where this package is installed, for example to '
+                 'add markers, fixtures or command-line options.'),
+}
 
 
 def _text(value: Any) -> str:
@@ -71,11 +77,14 @@ def _plugin_line(plugin: Dict[str, Any]) -> str:
 
 def _host_section(host: str, plugins: List[Dict[str, Any]]) -> str:
     mechanism = _text(plugins[0].get('mechanism'))
-    title = host or 'Other plugins'
-    parts = [heading(title, '-')]
-    intro = MECHANISM_TEXT.get(mechanism)
-    if intro and host:
-        parts.append(intro.format(host=literal(host)))
+    if host in HOSTS:
+        title, intro = HOSTS[host]
+        parts = [heading(title, '-'), intro]
+    else:
+        parts = [heading(host or 'Other plugins', '-')]
+        intro = MECHANISM_TEXT.get(mechanism)
+        if intro and host:
+            parts.append(intro.format(host=literal(host)))
     by_base: Dict[str, List[Dict[str, Any]]] = {}
     for plugin in plugins:
         by_base.setdefault(_text(plugin.get('base_class')), []).append(plugin)

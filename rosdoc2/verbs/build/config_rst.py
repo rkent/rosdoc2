@@ -89,7 +89,7 @@ def _node_item(node: Dict[str, Any], links: Dict[str, str], listed: bool) -> str
     name = _text(node.get('name')) or '?'
     link = links.get(name) or links.get(name.lstrip('/')) if not name.startswith('/**') \
         else None
-    shown = 'every node' if name in ('/**', '**') else (link or literal(name))
+    shown = 'any node that loads it' if name in ('/**', '**') else (link or literal(name))
     count = node.get('parameter_count')
     line = f'* {shown}'
     if isinstance(count, int):
@@ -105,9 +105,14 @@ def _node_item(node: Dict[str, Any], links: Dict[str, str], listed: bool) -> str
 def _contents(entry: Dict[str, Any], read: Optional[Callable[[str], Optional[str]]]
               ) -> Optional[str]:
     """Return the file's text if it is short enough to show, else None."""
-    kind = _text(entry.get('kind'))
-    source = _text(entry.get('source'))
-    if kind not in LANGUAGE or not source or read is None:
+    if _text(entry.get('kind')) not in LANGUAGE:
+        return None
+    return short_source(read, _text(entry.get('source')))
+
+
+def short_source(read: Optional[Callable[[str], Optional[str]]], source: str) -> Optional[str]:
+    """Return the text of the source file if it is short enough to show, else None."""
+    if not source or read is None:
         return None
     text = read(source)
     if text is None or '\0' in text or len(text.encode()) > MAX_SHOWN_BYTES:
@@ -116,6 +121,12 @@ def _contents(entry: Dict[str, Any], read: Optional[Callable[[str], Optional[str
     if not text or text.count('\n') + 1 > MAX_SHOWN_LINES:
         return None
     return text
+
+
+def code_block(language: str, text: str) -> str:
+    """Return a code-block directive showing text."""
+    body = '\n'.join(('   ' + line).rstrip() for line in text.split('\n'))
+    return f'.. code-block:: {language}\n   :force:\n\n{body}'
 
 
 def _file_section(entry: Dict[str, Any], scan: PackageScan, links: Dict[str, str],
@@ -137,15 +148,13 @@ def _file_section(entry: Dict[str, Any], scan: PackageScan, links: Dict[str, str
                 items.append(literal(u))
         parts.append('Used by ' + ', '.join(items) + '.')
     if text is not None:
-        language = LANGUAGE[_text(entry.get('kind'))]
-        body = '\n'.join(('   ' + line).rstrip() for line in text.split('\n'))
-        parts.append(f'.. code-block:: {language}\n   :force:\n\n{body}')
+        parts.append(code_block(LANGUAGE[_text(entry.get('kind'))], text))
     elif not _text(entry.get('source')):
         parts.append('Not found in the package source (it may be generated at build time).')
     return '\n\n'.join(parts)
 
 
-def _reader(package_dir: str) -> Callable[[str], Optional[str]]:
+def source_reader(package_dir: str) -> Callable[[str], Optional[str]]:
     """Return a function reading a short text file under package_dir, or None."""
     root = os.path.realpath(package_dir)
 
@@ -178,7 +187,7 @@ def render_config_page(scan: PackageScan, node_pages: Collection[str] = (),
     links = _node_links(scan, node_pages)
     launch_pages = {_text(e.get('path')): launch_docname(e) for e in scan.launch_files
                     if isinstance(e, dict) and _text(e.get('path'))}
-    read = _reader(package_dir) if package_dir else None
+    read = source_reader(package_dir) if package_dir else None
 
     groups: List[tuple] = []
     known = set()

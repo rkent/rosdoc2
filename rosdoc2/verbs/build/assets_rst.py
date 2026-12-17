@@ -41,8 +41,9 @@ The block (all keys optional)::
 """
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
+from .config_rst import code_block, MAX_PAGE_BYTES, short_source, source_reader
 from .launch_rst import launch_docname
 from .nodl.rst import escape, heading, literal
 from .package_scan import PackageScan
@@ -117,14 +118,17 @@ def _tree(links: List[str], joints: List[Dict[str, Any]], root: str) -> str:
 
 
 def _robot_model(entry: Dict[str, Any], scan: PackageScan,
-                 launch_pages: Dict[str, str]) -> str:
+                 launch_pages: Dict[str, str], text: Optional[str] = None) -> str:
+    """Return the section of a top-level robot model; text is its source, if shown."""
     path = _text(entry.get('path'))
     parts = [heading(path, '~'), _installed(scan, path)]
     used = _launch_links(entry, launch_pages)
     if used:
         parts.append(used)
     args = [a for a in _dicts(entry.get('arguments')) if _text(a.get('name'))]
-    if args:
+    if text is not None:
+        parts.append(code_block('xml', text))
+    elif args:
         items = []
         for a in args:
             item = f"* {literal(a['name'])}"
@@ -168,7 +172,7 @@ def _robot_model(entry: Dict[str, Any], scan: PackageScan,
     elif _text(entry.get('expand_error')):
         parts.append('It could not be expanded with its default arguments (xacro: '
                      f"{escape(entry['expand_error'])}), so its links are not listed.")
-    else:
+    elif text is None:
         links = _names(entry.get('links'))
         if links:
             parts.append('Links written in the file: ' + ', '.join(literal(n) for n in links)
@@ -176,7 +180,8 @@ def _robot_model(entry: Dict[str, Any], scan: PackageScan,
     return '\n\n'.join(parts)
 
 
-def _macro_file(entry: Dict[str, Any], scan: PackageScan) -> str:
+def _macro_file(entry: Dict[str, Any], scan: PackageScan, text: Optional[str] = None) -> str:
+    """Return the section of a file of xacro macros; text is its source, if shown."""
     path = _text(entry.get('path'))
     parts = [heading(path, '~')]
     include = f'<xacro:include filename="$(find {scan.package})/{path}"/>'
@@ -190,7 +195,9 @@ def _macro_file(entry: Dict[str, Any], scan: PackageScan) -> str:
             continue
         params = ' '.join(_names(m.get('params')))
         items.append(f"* {literal(m['name'])}" + (f': {literal(params)}' if params else ''))
-    if items:
+    if text is not None:
+        parts.append(code_block('xml', text))
+    elif items:
         parts.append('Macros and their parameters:\n\n' + '\n'.join(items))
     return '\n\n'.join(parts)
 
@@ -261,8 +268,26 @@ def _map(e: Dict[str, Any]) -> str:
     return ', '.join(details) + ('.' if details else '')
 
 
-def render_assets_page(scan: PackageScan) -> Optional[str]:
-    """Return the rst of the Assets page, or None if the scan lists no assets."""
+def _sources(read: Optional[Callable[[str], Optional[str]]]
+             ) -> Callable[[Dict[str, Any]], Optional[str]]:
+    """Return a function giving an entry's source text to show, within the page budget."""
+    shown = [0]
+
+    def source(entry: Dict[str, Any]) -> Optional[str]:
+        text = short_source(read, _text(entry.get('source')))
+        if text is None or shown[0] + len(text) > MAX_PAGE_BYTES:
+            return None
+        shown[0] += len(text)
+        return text
+    return source
+
+
+def render_assets_page(scan: PackageScan, package_dir: str = '') -> Optional[str]:
+    """
+    Return the rst of the Assets page, or None if the scan lists no assets.
+
+    :param package_dir: the package's source folder, to show short robot model files from
+    """
     block = scan.assets
     models = [m for m in _dicts(block.get('robot_models')) if _text(m.get('path'))]
     top = [m for m in models if m.get('top_level')]
@@ -277,20 +302,21 @@ def render_assets_page(scan: PackageScan) -> Optional[str]:
         return None
     launch_pages = {_text(e.get('path')): launch_docname(e) for e in scan.launch_files
                     if isinstance(e, dict) and _text(e.get('path'))}
+    source = _sources(source_reader(package_dir) if package_dir else None)
 
     version = f' (version {scan.release_version})' if scan.release_version else ''
     note = (f'This was worked out from the files the released package{version} installs, '
             'read from the package source; robot models were expanded with xacro using '
-            'their default arguments.')
+            'their default arguments. Short model files are shown from the package source.')
     out = [heading(PAGE_TITLE, '='), '.. note::\n\n   ' + escape(note)]
     if top:
         out.append(heading('Robot Models', '-'))
-        out.extend(_robot_model(m, scan, launch_pages) for m in top)
+        out.extend(_robot_model(m, scan, launch_pages, source(m)) for m in top)
     if macro_files:
         out.append(heading('xacro Macro Files', '-'))
         out.append('Files of macros for building robot models; include one in a model with '
                    'its line shown.')
-        out.extend(_macro_file(m, scan) for m in macro_files)
+        out.extend(_macro_file(m, scan, source(m)) for m in macro_files)
     if others:
         out.append(heading('Other Robot Description Files', '-'))
         out.append(_simple_list(others, scan, launch_pages, lambda e: ''))
