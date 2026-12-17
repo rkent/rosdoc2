@@ -133,6 +133,19 @@ def test_find_by_search(tmp_path):
     assert find_scan_file(str(tmp_path), 'missing') is None
 
 
+def test_renamed_type(tmp_path):
+    """Older scan files use the names description/assets and build tooling."""
+    data = scan_data()
+    data['types'] = ['nodes', 'description/assets', 'build tooling']
+    data['primary_type'] = 'description/assets'
+    data['type_evidence'] = {'description/assets': ['urdf/']}
+    scan, warnings = parse_package_scan(data, 'x.yaml', 'my_pkg')
+    assert scan.types == ('nodes', 'assets', 'buildtool')
+    assert scan.primary_type == 'assets'
+    assert scan.type_evidence == {'assets': ('urdf/',)}
+    assert not any('unknown' in w for w in warnings)
+
+
 def test_find_flat(tmp_path):
     path = tmp_path / 'my_pkg.package_scan.yaml'
     path.write_text(yaml.safe_dump(scan_data()))

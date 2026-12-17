@@ -83,10 +83,12 @@ ENDPOINT_KINDS = ('publishers', 'subscriptions', 'service_servers', 'service_cli
                   'action_servers', 'action_clients')
 
 # Package types, in the order they are listed.
-# 'launch/config' is the single type older scan files have for launch and config.
+# launch/config is the single type older scan files have for launch and config.
 PACKAGE_TYPES = ('interfaces', 'library', 'nodes', 'components', 'plugins', 'tools',
-                 'launch', 'config', 'launch/config', 'description/assets', 'build tooling',
-                 'vendor', 'metapackage', 'empty')
+                 'launch', 'config', 'launch/config', 'assets', 'buildtool', 'vendor',
+                 'metapackage', 'empty')
+# Old name -> name, for older scan files.
+RENAMED_TYPES = {'description/assets': 'assets', 'build tooling': 'buildtool'}
 
 
 @dataclass
@@ -270,20 +272,22 @@ def parse_package_scan(data: Any, path: str, package: str
     warnings = []
     scan = PackageScan(path=path, package=package)
 
-    types = _strings(data.get('types'))
+    types = tuple(RENAMED_TYPES.get(t, t) for t in _strings(data.get('types')))
     unknown = [t for t in types if t not in PACKAGE_TYPES]
     if unknown:
         warnings.append(f"unknown package types {', '.join(unknown)}")
     scan.types = tuple(t for t in types if t in PACKAGE_TYPES)
     primary = data.get('primary_type')
+    primary = RENAMED_TYPES.get(primary, primary) if isinstance(primary, str) else primary
     if isinstance(primary, str) and primary in PACKAGE_TYPES:
         scan.primary_type = primary
     elif primary:
         warnings.append(f'unknown primary_type {primary!r}')
     evidence = data.get('type_evidence')
     if isinstance(evidence, dict):
-        scan.type_evidence = {t: _strings(v) for t, v in evidence.items()
-                              if t in scan.types}
+        scan.type_evidence = {RENAMED_TYPES.get(t, t): _strings(v)
+                              for t, v in evidence.items()
+                              if RENAMED_TYPES.get(t, t) in scan.types}
 
     source = data.get('source') if isinstance(data.get('source'), dict) else {}
     release = data.get('release') if isinstance(data.get('release'), dict) else {}
