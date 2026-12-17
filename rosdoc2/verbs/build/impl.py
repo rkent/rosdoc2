@@ -113,10 +113,19 @@ def prepare_arguments(parser):
         '--package-info-directory',
         default=None,
         help=(
-            'directory tree of package scan files (package_scan.yaml) with information '
+            'directory of package scan files (<package>.package_scan.yaml) with information '
             'about released packages gathered outside them, such as their package types, '
-            "executables and NoDL node documents. The package's file is found through "
-            'packages.yaml at the top of the tree, or by searching the tree.'
+            'executables and NoDL node documents. A tree of package_scan.yaml files is read '
+            'too, through packages.yaml at its top or by searching it.'
+        ),
+    )
+    parser.add_argument(
+        '--package-llm-directory',
+        default=None,
+        help=(
+            'directory of <package>.package_llm.yaml files: descriptions an LLM wrote for '
+            "the nodes, executables and launch files of the package's scan file, filled in "
+            'where the scan has none and marked as LLM-written'
         ),
     )
     return parser

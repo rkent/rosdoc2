@@ -21,7 +21,7 @@ from jinja2 import Template
 import pytest
 from rosdoc2.verbs.build.builders.nodl_builder import NodlBuilder
 from rosdoc2.verbs.build.package_scan import (
-    find_scan_file, load_package_scan, parse_package_scan)
+    find_scan_file, load_package_scan, merge_package_llm, parse_package_scan)
 import yaml
 
 try:
@@ -131,6 +131,106 @@ def test_find_by_search(tmp_path):
     path = write_scan(tmp_path, scan_data(), folder='y/z', index=False)
     assert find_scan_file(str(tmp_path), 'my_pkg') == str(path)
     assert find_scan_file(str(tmp_path), 'missing') is None
+
+
+def test_find_flat(tmp_path):
+    path = tmp_path / 'my_pkg.package_scan.yaml'
+    path.write_text(yaml.safe_dump(scan_data()))
+    # packages.yaml of a flat folder maps packages to their source folders, not to files.
+    (tmp_path / 'packages.yaml').write_text(yaml.safe_dump(
+        {'format_version': 1, 'packages': {'my_pkg': 'repo/my_pkg', 'other_pkg': 'repo/o'}}))
+    assert find_scan_file(str(tmp_path), 'my_pkg') == str(path)
+    assert find_scan_file(str(tmp_path), 'other_pkg') is None
+
+
+def llm_data(**changes):
+    data = {
+        'format_version': 1,
+        'package': 'my_pkg',
+        'generated': {'descriptions': 'openrouter/some-model'},
+        'nodes': {'talker.nodl.yaml': {
+            'description': 'Talks.\n\nOnce a second.',
+            'parameters': {'rate': 'Messages per second.', 'missing': 'Not in the scan.'},
+            'publishers': {'/chatter': 'Not used: the scan has a description.',
+                           '/other': 'Not in the scan.'},
+            'subscriptions': {'/in': 'What it listens to.'}}},
+        'executables': {'lib/my_pkg/talker': {'description': 'Starts the talker.',
+                                              'kind': 'node', 'usage': 'talker [-n N]'},
+                        'lib/my_pkg/gone': {'description': 'Not in the scan.'}},
+        'launch_files': {'launch/talk.launch.py': {
+            'description': 'Starts a talker.', 'example': True,
+            'arguments': {'rate': 'Messages per second.', 'name': 'Not used.'}}},
+    }
+    data.update(changes)
+    return data
+
+
+def test_merge_package_llm():
+    talker = {'nodl_version': 2,
+              'parameters': {'rate': {'type': 'integer'}},
+              'publishers': [{'name': '/chatter', 'description': 'From the node.'}],
+              'subscriptions': [{'name': '/in'}]}
+    data = scan_data(
+        nodes={'talker.nodl.yaml': {'executables': [], 'nodl': talker}},
+        launch_files=[{'name': 'talk.launch.py', 'path': 'launch/talk.launch.py',
+                       'arguments': [{'name': 'rate'},
+                                     {'name': 'name', 'description': 'Its own.'}]}])
+    del data['generated']
+    assert merge_package_llm(data, llm_data()) is data
+    spec = data['nodes']['talker.nodl.yaml']['nodl']
+    assert list(spec)[:2] == ['nodl_version', 'description']
+    assert spec['description'] == 'Talks.\n\nOnce a second.'
+    assert spec['parameters'] == {'rate': {'type': 'integer',
+                                           'description': 'Messages per second.'}}
+    assert spec['publishers'] == [{'name': '/chatter', 'description': 'From the node.'}]
+    assert spec['subscriptions'] == [{'name': '/in', 'description': 'What it listens to.'}]
+    helper, talker_exe = data['executables']
+    assert 'description' not in helper
+    assert talker_exe['description'] == 'Starts the talker.'
+    assert talker_exe['usage'] == 'talker [-n N]'
+    launch = data['launch_files'][0]
+    assert launch['description'] == 'Starts a talker.' and launch['example'] is True
+    assert launch['arguments'] == [
+        {'name': 'rate', 'description': 'Messages per second.', 'generated': True},
+        {'name': 'name', 'description': 'Its own.'}]
+    assert data['generated'] == {'descriptions': 'openrouter/some-model'}
+    assert merge_package_llm(data, None) is data
+
+
+def test_load_with_llm(tmp_path, caplog):
+    info, llm = tmp_path / 'info', tmp_path / 'llm'
+    data = scan_data()
+    data['nodes']['talker.nodl.yaml']['nodl'] = {'nodl_version': 2}
+    del data['generated']
+    info.mkdir()
+    (info / 'my_pkg.package_scan.yaml').write_text(yaml.safe_dump(data))
+    llm.mkdir()
+    (llm / 'my_pkg.package_llm.yaml').write_text(yaml.safe_dump(llm_data()))
+    context = make_context(tmp_path, info)
+    scan = load_package_scan(context)
+    assert scan.descriptions_by == ''  # without --package-llm-directory: scan facts only
+    assert 'description' not in scan.nodes['talker.nodl.yaml']['nodl']
+
+    context = make_context(tmp_path, info)
+    context.tool_options.package_llm_directory = str(llm)
+    with caplog.at_level(logging.INFO, logger='rosdoc2'):
+        scan = load_package_scan(context)
+    assert 'Using package LLM file' in caplog.text
+    assert scan.descriptions_by == 'openrouter/some-model'
+    assert scan.nodes['talker.nodl.yaml']['nodl']['description'].startswith('Talks.')
+    assert scan.executables[1]['description'] == 'Starts the talker.'
+
+
+def test_load_with_wrong_llm_file(tmp_path, caplog):
+    info, llm = tmp_path / 'info', tmp_path / 'llm'
+    write_scan(info, scan_data())
+    llm.mkdir()
+    (llm / 'my_pkg.package_llm.yaml').write_text(yaml.safe_dump(llm_data(package='other')))
+    context = make_context(tmp_path, info)
+    context.tool_options.package_llm_directory = str(llm)
+    scan = load_package_scan(context)
+    assert scan.executables[1].get('description') is None
+    assert 'Not using package LLM file' in caplog.text
 
 
 def test_load(tmp_path, caplog):

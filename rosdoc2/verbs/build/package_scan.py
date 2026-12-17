@@ -16,10 +16,15 @@
 Read a package scan file: information about a released package gathered outside it.
 
 A tool that inspects released packages (such as distrox) can write, for each package, a
-``package_scan.yaml`` file into a directory tree that rosdoc2 is pointed at with
-``--package-info-directory``. The tree may have any layout: rosdoc2 finds the package's file
-through ``packages.yaml`` at the top of the tree, which maps package names to paths of scan
-files relative to it, or, without one, by reading every ``package_scan.yaml`` in the tree.
+``<package>.package_scan.yaml`` file into a directory that rosdoc2 is pointed at with
+``--package-info-directory``. (A tree with ``package_scan.yaml`` files is read too: the
+package's file is found through ``packages.yaml`` at its top, which maps package names to
+paths of scan files relative to it, or, without one, by reading every ``package_scan.yaml``.)
+
+Text an LLM wrote about the package is kept apart, in ``<package>.package_llm.yaml`` in the
+directory given with ``--package-llm-directory``. It is filled into the scan's items where
+those leave a field empty (see merge_package_llm), and the pages mark it as LLM-written.
+Without that option the documentation shows only what the scan found.
 
 .. code-block:: yaml
 
@@ -39,7 +44,23 @@ files relative to it, or, without one, by reading every ``package_scan.yaml`` in
      talker.nodl.yaml:
        executables: [{name: talker, node: /talker}]
        nodl: {nodl_version: ..., ...}   # a NoDL document
+
+and a package_llm file:
+
+.. code-block:: yaml
+
+   format_version: 1
+   package: demo_nodes_cpp
    generated: {descriptions: openrouter/anthropic/claude-haiku-5.5}
+   nodes:                                # per NoDL document of the scan file
+     talker.nodl.yaml:
+       description: Publishes a greeting.
+       parameters: {<parameter>: <text>}
+       publishers: {chatter: <text>}       # and the other endpoint kinds
+   executables:                          # per executable, by install path
+     lib/demo_nodes_cpp/talker: {description: ..., kind: node, usage: ...}
+   launch_files:                         # per launch file, by path under share/<package>
+     launch/talker.launch.py: {description: ..., arguments: {<argument>: <text>}}
 
 Unknown keys are ignored, so later versions of the format can add fields.
 """
@@ -54,8 +75,12 @@ import yaml
 logger = logging.getLogger('rosdoc2')
 
 SCAN_FILE = 'package_scan.yaml'
+SCAN_SUFFIX = '.package_scan.yaml'
+LLM_SUFFIX = '.package_llm.yaml'
 INDEX_FILE = 'packages.yaml'
 FORMAT_VERSION = 1
+ENDPOINT_KINDS = ('publishers', 'subscriptions', 'service_servers', 'service_clients',
+                  'action_servers', 'action_clients')
 
 # Package types, in the order they are listed.
 PACKAGE_TYPES = ('interfaces', 'library', 'nodes', 'components', 'plugins', 'tools',
@@ -99,6 +124,9 @@ class PackageScan:
 
 def find_scan_file(directory: str, package: str) -> Optional[str]:
     """Return the path of the package's scan file under directory, or None."""
+    flat = os.path.join(directory, package + SCAN_SUFFIX)
+    if os.path.isfile(flat):
+        return flat
     index_path = os.path.join(directory, INDEX_FILE)
     if os.path.isfile(index_path):
         try:
@@ -125,6 +153,101 @@ def find_scan_file(directory: str, package: str) -> Optional[str]:
             except (OSError, yaml.YAMLError, AttributeError):
                 continue
     return None
+
+
+def _ordered_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+    ordered = {k: spec[k] for k in ('nodl_version', 'description') if k in spec}
+    ordered.update({k: v for k, v in spec.items() if k not in ordered})
+    return ordered
+
+
+def _merge_node(entry: Dict[str, Any], text: Any) -> None:
+    spec = entry.get('nodl')
+    if not isinstance(spec, dict) or not isinstance(text, dict):
+        return
+    if text.get('description') and not spec.get('description'):
+        spec['description'] = text['description']
+        entry['nodl'] = spec = _ordered_spec(spec)
+    params = spec.get('parameters') if isinstance(spec.get('parameters'), dict) else {}
+    for name, desc in (text.get('parameters') or {}).items():
+        param = params.get(name)
+        if desc and isinstance(param, dict) and not param.get('description'):
+            param['description'] = desc
+    for kind in ENDPOINT_KINDS:
+        endpoints = {}
+        for ep in spec.get(kind) or []:
+            if isinstance(ep, dict):
+                endpoints[ep.get('name')] = ep
+        for name, desc in (text.get(kind) or {}).items():
+            ep = endpoints.get(name)
+            if desc and ep is not None and not ep.get('description'):
+                ep['description'] = desc
+
+
+def merge_package_llm(data: Any, llm: Any) -> Any:
+    """
+    Fill the LLM text of a package_llm file into a package scan file's data, in place.
+
+    Only fields the scan leaves empty are filled; a launch file argument described this way
+    gets ``generated: true``. Returns data. (distrox's nodl_scan/package_llm.py does the same.)
+    """
+    if not isinstance(llm, dict) or not isinstance(data, dict):
+        return data
+    nodes = data.get('nodes') if isinstance(data.get('nodes'), dict) else {}
+    for name, text in (llm.get('nodes') or {}).items():
+        if isinstance(nodes.get(name), dict):
+            _merge_node(nodes[name], text)
+    exes = {e.get('path'): e for e in data.get('executables') or [] if isinstance(e, dict)}
+    for path, fields in (llm.get('executables') or {}).items():
+        item = exes.get(path)
+        if item is None or not isinstance(fields, dict):
+            continue
+        for key, value in fields.items():
+            if key not in item:
+                item[key] = value
+    launch = {e.get('path'): e for e in data.get('launch_files') or [] if isinstance(e, dict)}
+    for path, fields in (llm.get('launch_files') or {}).items():
+        item = launch.get(path)
+        if item is None or not isinstance(fields, dict):
+            continue
+        for key in ('description', 'example', 'requirements'):
+            if key in fields and key not in item:
+                item[key] = fields[key]
+        written = fields.get('arguments') or {}
+        for arg in item.get('arguments') or []:
+            if isinstance(arg, dict) and not arg.get('description') and \
+                    written.get(arg.get('name')):
+                arg['description'] = written[arg['name']]
+                arg['generated'] = True
+    by = (llm.get('generated') or {}).get('descriptions')
+    if by:
+        if not isinstance(data.get('generated'), dict):
+            data['generated'] = {}
+        data['generated']['descriptions'] = by
+    return data
+
+
+def _load_package_llm(directory: str, package: str) -> Any:
+    """Return the parsed package_llm file of the package in directory, or None."""
+    if not os.path.isdir(directory):
+        logger.warning(f"The package LLM directory '{directory}' does not exist.")
+        return None
+    path = os.path.join(directory, package + LLM_SUFFIX)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, 'r') as f:
+            llm = yaml.safe_load(f)
+    except (OSError, yaml.YAMLError) as e:
+        logger.warning(f"Unable to read package LLM file '{path}': {e}")
+        return None
+    if not isinstance(llm, dict) or llm.get('format_version') != FORMAT_VERSION or \
+            llm.get('package') != package:
+        logger.warning(f"Not using package LLM file '{path}': expected format_version "
+                       f'{FORMAT_VERSION} for package {package!r}')
+        return None
+    logger.info(f"Using package LLM file '{path}'")
+    return llm
 
 
 def _strings(value) -> Tuple[str, ...]:
@@ -237,14 +360,16 @@ def load_package_scan(build_context) -> Optional[PackageScan]:
     """
     Return the package's scan, or None if there is none.
 
-    Read once per build from the directory given with --package-info-directory. Problems are
-    logged as warnings and the documentation is built without what could not be used.
+    Read once per build from the directory given with --package-info-directory, with the
+    LLM text from --package-llm-directory filled in. Problems are logged as warnings and the
+    documentation is built without what could not be used.
     """
     if hasattr(build_context, '_package_scan'):
         return build_context._package_scan
     build_context._package_scan = None
-    directory = getattr(getattr(build_context, 'tool_options', None),
-                        'package_info_directory', None)
+    tool_options = getattr(build_context, 'tool_options', None)
+    directory = getattr(tool_options, 'package_info_directory', None)
+    llm_directory = getattr(tool_options, 'package_llm_directory', None)
     if not directory:
         return None
     package = build_context.package.name
@@ -261,6 +386,8 @@ def load_package_scan(build_context) -> Optional[PackageScan]:
     except (OSError, yaml.YAMLError) as e:
         logger.warning(f"Unable to read package scan file '{path}': {e}")
         return None
+    if llm_directory:
+        merge_package_llm(data, _load_package_llm(llm_directory, package))
     scan, warnings = parse_package_scan(data, path, package)
     for warning in warnings:
         logger.warning(f"In '{path}': {warning}")
