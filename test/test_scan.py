@@ -19,7 +19,8 @@ import logging
 import pathlib
 
 import pytest
-from rosdoc2.verbs.scan.impl import main_impl, prepare_arguments
+from rosdoc2.verbs.scan import impl as scan_impl
+from rosdoc2.verbs.scan.impl import main_impl, prepare_arguments, select_released
 
 from .utils import do_test_full_package
 
@@ -67,3 +68,46 @@ def test_scan(module_dir):
             f'output directory {output_dir} should have a subdirectory {child.name}'
 
     do_test_full_package(module_dir, output_path=OUTPUTPATH)
+
+
+class _Package:
+
+    def __init__(self, name):
+        self.name = name
+
+
+def test_select_released():
+    """Packages are kept if their name is released, and the others reported."""
+    packages = [_Package('a'), _Package('b'), _Package('c')]
+    kept, skipped = select_released(packages, {'a', 'c', 'z'})
+    assert [p.name for p in kept] == ['a', 'c']
+    assert [p.name for p in skipped] == ['b']
+
+
+def test_scan_released_only(tmp_path, monkeypatch):
+    """With --released-only, packages the distribution does not release are skipped."""
+    monkeypatch.setenv('ROS_DISTRO', 'testdistro')
+    seen = []
+
+    def released(ros_distro):
+        seen.append(ros_distro)
+        return {'minimum_package'}
+    monkeypatch.setattr(scan_impl, 'released_packages', released)
+    parser = prepare_arguments(argparse.ArgumentParser())
+    options = parser.parse_args([
+        '-p', str(DATAPATH), '-c', str(tmp_path / 'cr'), '-o', str(tmp_path / 'out'),
+        '-d', str(tmp_path / 'build'), '--released-only'])
+    main_impl(options)
+    assert seen == ['testdistro']
+    assert sorted(p.name for p in (tmp_path / 'out').iterdir()) == ['minimum_package']
+
+
+def test_scan_released_only_needs_distro(tmp_path, monkeypatch):
+    """--released-only fails clearly without ROS_DISTRO."""
+    monkeypatch.delenv('ROS_DISTRO', raising=False)
+    parser = prepare_arguments(argparse.ArgumentParser())
+    options = parser.parse_args([
+        '-p', str(DATAPATH), '-c', str(tmp_path / 'cr'), '-o', str(tmp_path / 'out'),
+        '-d', str(tmp_path / 'build'), '--released-only'])
+    with pytest.raises(RuntimeError, match='ROS_DISTRO'):
+        main_impl(options)

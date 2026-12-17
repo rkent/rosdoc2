@@ -21,6 +21,7 @@ import threading
 import time
 
 from catkin_pkg.packages import find_packages_allowing_duplicates
+import rosdistro
 from rosdoc2.verbs.build.impl import main_impl as build_main_impl
 from rosdoc2.verbs.build.impl import prepare_arguments as build_prepare_arguments
 
@@ -80,7 +81,28 @@ def prepare_arguments(parser):
         default=None,
         help='number of subprocesses to use, defaults to os.cpu_count()'
     )
+    parser.add_argument(
+        '--released-only',
+        action='store_true',
+        help='only process packages that the rosdistro index lists as released for '
+             'the distribution in ROS_DISTRO (the index is read from ROSDISTRO_INDEX_URL '
+             'if set)'
+    )
     return parser
+
+
+def released_packages(ros_distro):
+    """Return the names of the packages released in a ROS distribution."""
+    index = rosdistro.get_index(rosdistro.get_index_url())
+    dist_file = rosdistro.get_distribution_file(index, ros_distro)
+    return set(dist_file.release_packages)
+
+
+def select_released(packages, released):
+    """Split packages into those whose name is in released, and the others."""
+    kept = [p for p in packages if p.name in released]
+    skipped = [p for p in packages if p.name not in released]
+    return kept, skipped
 
 
 def main_impl(options):
@@ -98,6 +120,17 @@ def main_impl(options):
     if len(packages) == 0:
         logger_scan.error(f'No packages found in subdirectories of {options.package_path}')
         exit(1)
+    if getattr(options, 'released_only', False):
+        ros_distro = os.environ.get('ROS_DISTRO')
+        if not ros_distro:
+            raise RuntimeError('--released-only needs ROS_DISTRO to be set')
+        packages, skipped = select_released(packages, released_packages(ros_distro))
+        logger_scan.info(f'Skipping {len(skipped)} packages not released in {ros_distro}')
+        for package in skipped:
+            logger_scan.info(f'Skipping {package.name}: not released in {ros_distro}')
+        if len(packages) == 0:
+            logger_scan.error(f'No released packages found in {options.package_path}')
+            exit(1)
     max_packages = int(options.max_packages)
     subprocesses = int(options.subprocesses) if options.subprocesses is not None else None
     if len(packages) > max_packages:
