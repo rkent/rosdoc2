@@ -77,11 +77,12 @@ DOXYGEN_FILE = """<?xml version='1.0'?>
 def test_exhale_file_pages(tmp_path):
     """File locations from Doxygen's XML give Exhale's page names."""
     files = {'demo_8hpp': 'include/demo/demo.hpp', 'impl_8hpp': 'include/demo/detail/impl.hpp'}
+    compounds = ''.join(
+        f'<compound refid="{r}" kind="file"><name>{loc.rsplit("/", 1)[-1]}</name>'
+        '</compound>' for r, loc in files.items())
     (tmp_path / 'index.xml').write_text(
-        '<doxygenindex>' + ''.join(
-            f'<compound refid="{r}" kind="file"><name>{loc.rsplit("/", 1)[-1]}</name>'
-            '</compound>' for r, loc in files.items())
-        + '<compound refid="classdemo" kind="class"><name>demo::Demo</name></compound>'
+        f'<doxygenindex>{compounds}'
+        '<compound refid="classdemo" kind="class"><name>demo::Demo</name></compound>'
         '</doxygenindex>')
     for refid, location in files.items():
         (tmp_path / f'{refid}.xml').write_text(DOXYGEN_FILE.format(
