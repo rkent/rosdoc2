@@ -102,6 +102,7 @@ class PackageScan:
     type_evidence: Dict[str, Tuple[str, ...]] = field(default_factory=dict)
     source_version: str = ''
     release_version: str = ''
+    release_status: str = ''  # installed, or testing (from the ros2-testing apt repo)
     executables: Tuple[Dict[str, Any], ...] = ()
     # NoDL document name -> {'executables': [...], 'nodl': {...}}
     nodes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
@@ -296,6 +297,7 @@ def parse_package_scan(data: Any, path: str, package: str
     release = data.get('release') if isinstance(data.get('release'), dict) else {}
     scan.source_version = str(source.get('version') or '')
     scan.release_version = str(release.get('version') or '')
+    scan.release_status = str(release.get('status') or '')
 
     executables = data.get('executables') or []
     if isinstance(executables, list):

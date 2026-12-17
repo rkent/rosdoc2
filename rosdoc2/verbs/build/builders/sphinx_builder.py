@@ -910,6 +910,8 @@ Index
             'package_depends': package_depends,
             'package_licenses': ', '.join(package.licenses),
             'package_primary_type': primary_type,
+            'package_from_testing': bool(package_scan
+                                         and package_scan.release_status == 'testing'),
             'package_other_types': other_types,
             'package_version_short': '.'.join(package.version.split('.')[0:2]),
             'python_src_directory': esc_backslash(python_src_directory),

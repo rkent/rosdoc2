@@ -100,6 +100,10 @@ def test_parse():
     assert [e['name'] for e in scan.executables] == ['helper', 'talker']
     assert list(scan.nodes) == ['talker.nodl.yaml']
     assert scan.descriptions_by == 'openrouter/anthropic/claude-haiku-5.5'
+    assert scan.release_status == 'installed'
+    scan, _ = parse_package_scan(scan_data(release={'status': 'testing', 'version': '1-1'}),
+                                 'x.yaml', 'my_pkg')
+    assert scan.release_status == 'testing'
 
 
 def test_parse_problems():
@@ -288,6 +292,9 @@ def test_index_reports_type():
     assert '**Package type:** interfaces\n' in render_index(
         package_primary_type='interfaces', package_other_types=[])
     assert 'Package type' not in render_index()
+    assert 'ros2-testing' not in text
+    testing = render_index(package_primary_type='nodes', package_from_testing=True)
+    assert 'scanned from the ros2-testing apt repository' in testing
 
 
 @needs_nodl_schema

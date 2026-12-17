@@ -7,6 +7,10 @@
 
 {% if package_primary_type %}
 **Package type:** {{ package_primary_type }}{% if package_other_types %} (also {{ package_other_types | join(', ') }}){% endif %}
+{% if package_from_testing %}
+*This release was scanned from the ros2-testing apt repository: it is built but not yet
+synced to the main ROS apt repository.*
+{% endif %}
 
 {% endif %}
 
