@@ -18,10 +18,13 @@ import os
 def create_format_map_from_package(package):
     """Create a dictionary used in format strings using a package object."""
     return {
-        'exec_depends': (
+        # The packages whose tag files and intersphinx inventories are used. build_depends
+        # too, so a library only listed as <build_depend> (header-only) keeps its links.
+        'exec_depends': list(dict.fromkeys(
             [exec_depend.name for exec_depend in package.exec_depends]
+            + [build_depend.name for build_depend in package.build_depends]
             + [doc_depend.name for doc_depend in package.doc_depends]
-        ),
+        )),
         'package_name': package.name,
         'package_version': package.version,
         'package_description': package.description,
