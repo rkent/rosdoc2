@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import glob
 from importlib import resources
 import json
 import logging
@@ -33,6 +34,7 @@ from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
+from ..mock_imports import find_vendor_directories
 from ..package_repo_url import package_repo_url
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
@@ -165,6 +167,10 @@ rosdoc2_settings = {{
     ## This setting, if True, will ensure autodoc is part of the 'extensions'.
     # 'enable_autodoc': True,
 
+    ## This setting, if True, will mock every module which the package imports but which
+    ## is not installed, whether or not package.xml declares it.
+    # 'mock_unavailable_imports': True,
+
     ## This setting, if True, will ensure intersphinx is part of the 'extensions'.
     # 'enable_intersphinx': True,
 
@@ -269,14 +275,22 @@ if rosdoc2_settings.get('enable_autodoc', True):
     print('[rosdoc2] enabling autodoc')
     extensions.append('sphinx.ext.autodoc')
 
-    import importlib
-    for exec_depend in {exec_depends}:
-        try:
-            # Some python dependencies may be dist packages.
-            exec_depend = exec_depend.split("python3-")[-1].split("-pip")[0].replace('-', '_')
-            importlib.import_module(exec_depend)
-        except ImportError:
-            pkgs_to_mock.append(exec_depend)
+    from rosdoc2.verbs.build import mock_imports
+    python_src_directory = '{python_src_directory}'
+    if python_src_directory == 'None':
+        python_src_directory = None
+
+    # Declared dependencies which are not installed.
+    pkgs_to_mock.extend(
+        mock_imports.dependencies_to_mock({exec_depends}, python_src_directory))
+    # Anything else the code imports which is not installed, declared or not.
+    if rosdoc2_settings.get('mock_unavailable_imports', True):
+        pkgs_to_mock.extend(
+            name for name in mock_imports.unavailable_imports(python_src_directory)
+            if name not in pkgs_to_mock and name not in autodoc_mock_imports)
+    mock_imports.harden_mock_object()
+    # Say on the page, and in the log, when a module could not be imported anyway.
+    extensions.append('rosdoc2.verbs.build.import_report')
 
     autodoc_mock_imports.extend(pkgs_to_mock)
 
@@ -780,6 +794,8 @@ Index
                     '-e',  # Document each module in its own page.
                     python_src_directory,
                 ]
+                # Further arguments are paths to leave out: copies of third-party code.
+                cmd += [glob.escape(d) for d in find_vendor_directories(python_src_directory)]
                 logger.info(
                     f"Running sphinx-apidoc: '{' '.join(cmd)}' in '{wrapped_sphinx_directory}'"
                 )
