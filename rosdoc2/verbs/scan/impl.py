@@ -23,6 +23,9 @@ import time
 from catkin_pkg.packages import find_packages_allowing_duplicates
 from rosdoc2.verbs.build.impl import main_impl as build_main_impl
 from rosdoc2.verbs.build.impl import prepare_arguments as build_prepare_arguments
+from rosdoc2.verbs.scan.schedule import create_sorter
+from rosdoc2.verbs.scan.schedule import dependency_graph
+from rosdoc2.verbs.scan.schedule import run_in_order
 
 mp.set_start_method('spawn', force=True)
 
@@ -85,8 +88,6 @@ def prepare_arguments(parser):
 
 def main_impl(options):
     """Execute the program."""
-    import traceback
-
     if options.install_directory is not None:
         logger.warn(
             'The --install-directory option (-i) is unused '
@@ -99,21 +100,36 @@ def main_impl(options):
         logger_scan.error(f'No packages found in subdirectories of {options.package_path}')
         exit(1)
     max_packages = int(options.max_packages)
-    subprocesses = int(options.subprocesses) if options.subprocesses is not None else None
+    subprocesses = int(options.subprocesses) if options.subprocesses is not None \
+        else os.cpu_count()
     if len(packages) > max_packages:
         packages = packages[0:max_packages]
     packages_total = len(packages)
     packages_done = 0
     logger_scan.info(f'Processing {packages_total} packages')
     failed_packages = []
-    for package in packages:
-        logger_scan.info(f'Adding {package.name} for processing')
 
-    pool = mp.Pool(maxtasksperchild=1, processes=subprocesses)
-    pool_results = pool.imap_unordered(package_impl, ((p, options) for p in packages))
-    while True:
-        try:
-            (package, returns, message) = pool_results.next()
+    # Build each package after those it depends on, so that it can link to them.
+    graph = dependency_graph(packages)
+    _, ignored = create_sorter(graph)
+    for dependent, dependency in ignored:
+        logger_scan.warning(
+            f'Dependency cycle: not waiting for {packages[dependency].name} before '
+            f'{packages[dependent].name}, so links to it may be missing')
+        graph[dependent].remove(dependency)
+
+    # Each package's process leads its own process group, so a signal sent to this one
+    # does not reach them. Stop them when this one is told to stop.
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    old_handler = None
+    if threading.current_thread() is threading.main_thread():
+        old_handler = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        for package, returns, message in run_in_order(
+                packages, graph, _package_result, options,
+                jobs=subprocesses, timeout=float(options.timeout)):
             packages_done += 1
             if returns != 0:
                 logger_scan.warning(f'{package.name} ({packages_done}/{packages_total})'
@@ -122,15 +138,13 @@ def main_impl(options):
             else:
                 logger_scan.info(
                     f'{package.name} successful ({packages_done}/{packages_total})')
-        except StopIteration:
-            break
-        except BaseException as e:  # noqa: B902
-            logger_scan.error(f'Unexpected error in scan: {type(e).__name__ + " " + str(e)}')
-            print(traceback.format_exc())
-            break
+    except KeyboardInterrupt:
+        logger_scan.error(f'Scan interrupted after {packages_done}/{packages_total} packages')
+        raise
+    finally:
+        if old_handler is not None:
+            signal.signal(signal.SIGTERM, old_handler)
     logger_scan.info('Finished')
-    # I'd prefer close() then join() but that seems to sometimes hang.
-    pool.terminate()
 
     logger_scan.info('scan complete')
     if len(failed_packages) > 0:
@@ -146,23 +160,19 @@ def _clocktime():
     return time.strftime('%H:%M:%S')
 
 
-def package_impl(package_options):
+def _package_result(package, options):
+    """Build a package, in its own process, and return its return code and message."""
+    return package_impl(package, options)[1:]
+
+
+def package_impl(package, options):
     """Execute for a single function."""
-    (package, options) = package_options
     options = Struct(**options.__dict__)
     package_path = os.path.dirname(package.filename)
     options.package_path = package_path
     return_value = 100
     message = 'Unknown error'
     start = time.time()
-    had_timeout = threading.Event()
-
-    def watchdog():
-        """Kill the process after a timeout."""
-        time.sleep(float(options.timeout))
-        had_timeout.set()
-        os.kill(os.getpid(), signal.SIGINT)
-    threading.Thread(target=watchdog, daemon=True).start()
 
     # Generate the doc build directory.
     os.makedirs(options.doc_build_directory, exist_ok=True)
@@ -190,8 +200,6 @@ def package_impl(package_options):
         message = type(e).__name__ + ' ' + str(e)
     except KeyboardInterrupt as e:
         return_value = 2
-        if had_timeout.is_set():
-            e = TimeoutError(f'runtime {"{:.3f}".format(time.time() - start)} seconds')
         message = type(e).__name__ + ' ' + str(e)
     except BaseException as e:  # noqa: B902
         return_value = 3
