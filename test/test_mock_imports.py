@@ -1,0 +1,112 @@
+"""Tests of the choice of modules to mock."""
+
+import importlib
+
+from rosdoc2.verbs.build import mock_imports
+from rosdoc2.verbs.build.import_report import parse_failure
+
+
+def make_package(root):
+    source = root / 'pkg'
+    (source / 'vendor').mkdir(parents=True)
+    (root / 'launch_like').mkdir()
+    (source / '__init__.py').write_text('')
+    (source / 'node.py').write_text(
+        'import os\n'
+        'import launch_like.actions\n'
+        'from rosdoc2_test_missing.sub import thing\n'
+        'from . import sibling\n'
+        'try:\n'
+        '    import rosdoc2_test_optional\n'
+        'except ImportError:\n'
+        '    import rosdoc2_test_fallback\n'
+        'def f():\n'
+        '    import rosdoc2_test_late\n')
+    (source / 'vendor' / 'copied.py').write_text('import rosdoc2_test_vendored\n')
+    return source
+
+
+def test_unavailable_imports(tmp_path, monkeypatch):
+    source = make_package(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert mock_imports.unavailable_imports(str(source)) == [
+        'launch_like', 'rosdoc2_test_fallback', 'rosdoc2_test_late', 'rosdoc2_test_missing']
+    assert mock_imports.find_vendor_directories(str(source)) == [str(source / 'vendor')]
+
+
+def test_dependencies_to_mock(tmp_path, monkeypatch):
+    (tmp_path / 'rosdoc2_test_raises.py').write_text('raise RuntimeError("broken")\n')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert mock_imports.dependencies_to_mock(
+        ['python3-yaml', 'rosdoc2-test-missing', 'rosdoc2_test_raises']
+    ) == ['rosdoc2_test_missing', 'rosdoc2_test_raises']
+
+
+def test_parse_failure():
+    assert parse_failure(
+        "autodoc: failed to import 'b' from module 'a'; the following exception was raised:\n"
+        "ModuleNotFoundError: No module named 'x'") == (
+        'a.b', "ModuleNotFoundError: No module named 'x'")
+    assert parse_failure('something else') is None
+
+
+def test_parse_wrapped_failure():
+    # The exception as Sphinx 8 shows it, within the repr of a traceback list.
+    assert parse_failure(
+        "autodoc: failed to import module 'b' from module 'a'; the following exception was "
+        "raised:\n['Traceback ...\\n', 'ImportError: (RuntimeError(\\'broken\\'), "
+        "\\'Traceback ...\\')\\n']") == ('a.b', 'RuntimeError: broken')
+
+
+def test_parse_missing_module_in_list():
+    assert parse_failure(
+        "autodoc: failed to import module 'b' from module 'a'; the following exception was "
+        "raised:\n['Traceback ...\\n', '  File ...\\n', "
+        '"ModuleNotFoundError: No module named \'x\'\\n"]') == (
+            'a.b', "ModuleNotFoundError: No module named 'x'")
+
+
+def test_parse_missing_attribute():
+    # The module was imported. Only an attribute without a value was not found.
+    traceback = (
+        'Traceback (most recent call last):\n  File "importer.py", line 1, in safe_getattr\n'
+        '    raise AttributeError(name) from exc\nAttributeError: label\n')
+    for name in ("attribute 'C.label'", "'C.label'"):
+        assert parse_failure(
+            f"autodoc: failed to import {name} from module 'a'; the following exception was "
+            f'raised:\n{traceback}') is None
+
+
+def test_parse_module_attribute_error():
+    # An AttributeError from running the module does leave it undocumented.
+    assert parse_failure(
+        "autodoc: failed to import module 'a'; the following exception was raised:\n"
+        "['Traceback ...\\n', 'ImportError: (AttributeError(\"no \\'x\\'\"), "
+        "\\'Traceback ...\\')\\n']")[0] == 'a'
+
+
+def test_parse_class_of_failed_module():
+    assert parse_failure(
+        "autodoc: failed to import class 'C' from module 'a.b'; the following exception was "
+        "raised:\nNo module named 'x'") == ('a.b', "ImportError: No module named 'x'")
+
+
+def test_harden_mock_object():
+    mock_imports.harden_mock_object()
+    mock = None
+    for name in ('sphinx.ext.autodoc._dynamic._mock', 'sphinx.ext.autodoc.mock'):
+        try:
+            mock = importlib.import_module(name).mock
+            break
+        except ImportError:
+            pass
+    with mock(['rosdoc2_test_mocked']):
+        mocked = importlib.import_module('rosdoc2_test_mocked')
+
+        class Subclass(mocked.Base, option=True):
+            pass
+
+        assert mocked.Type | None is not None
+        assert int(-mocked.VALUE * 2 + mocked.OTHER) == 0
+        assert not mocked.VALUE > 1
+        assert not hasattr(mocked.decorator, '__wrapped__')
