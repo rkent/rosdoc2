@@ -41,6 +41,21 @@ from ..standard_documents import generate_standard_document_files, locate_standa
 logger = logging.getLogger('rosdoc2')
 
 
+def python_command(module, function):
+    """
+    Return a command running a module's command line function with this Python.
+
+    The sphinx-build found on PATH may belong to another interpreter (a venv using the
+    system's Sphinx), where the generated conf.py cannot import rosdoc2.
+    """
+    # Not "-m": that would put the current directory on sys.path, as a script does not.
+    return [
+        sys.executable, '-c',
+        f'import sys; del sys.path[0]; from {module} import {function}; '
+        f'sys.exit({function}(sys.argv[1:]))',
+    ]
+
+
 def esc_backslash(path):
     """Escape backslashes to support Windows paths in strings."""
     return path.replace('\\', '\\\\') if path else path
@@ -791,8 +806,7 @@ Index
                     'If this is package does not have a standard Python package layout, '
                     "please specify the Python source in 'rosdoc2.yaml'.")
             else:
-                cmd = [
-                    'sphinx-apidoc',
+                cmd = python_command('sphinx.ext.apidoc', 'main') + [
                     '-o', wrapped_sphinx_directory,
                     '-e',  # Document each module in its own page.
                     python_src_directory,
@@ -800,7 +814,8 @@ Index
                 # Further arguments are paths to leave out: copies of third-party code.
                 cmd += [glob.escape(d) for d in find_vendor_directories(python_src_directory)]
                 logger.info(
-                    f"Running sphinx-apidoc: '{' '.join(cmd)}' in '{wrapped_sphinx_directory}'"
+                    f"Running sphinx-apidoc on '{python_src_directory}' "
+                    f"in '{wrapped_sphinx_directory}'"
                 )
                 completed_process = subprocess.run(cmd, cwd=wrapped_sphinx_directory,
                                                    stdout=sys.stdout, stderr=sys.stderr)
@@ -813,13 +828,12 @@ Index
         # Invoke Sphinx-build.
         sphinx_output_dir = os.path.abspath(
             os.path.join(wrapped_sphinx_directory, 'sphinx_output'))
-        cmd = [
-            'sphinx-build',
+        cmd = python_command('sphinx.cmd.build', 'main') + [
             wrapped_sphinx_directory,
             sphinx_output_dir,
         ]
         logger.info(
-            f"Running Sphinx-build: '{' '.join(cmd)}' in '{wrapped_sphinx_directory}'"
+            f"Running Sphinx-build on '{wrapped_sphinx_directory}'"
         )
         completed_process = subprocess.run(cmd, cwd=wrapped_sphinx_directory,
                                            stdout=sys.stdout, stderr=sys.stderr)

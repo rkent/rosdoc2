@@ -53,7 +53,7 @@ def _install_recorder(app):
         if record.name.startswith('sphinx.') and 'failed to import' in str(record.msg):
             try:
                 failure = parse_failure(record.getMessage())
-                docname = app.env.current_document.docname
+                docname = app.env.docname
             except Exception:  # noqa: B902
                 failure = None
             if failure:
@@ -65,7 +65,7 @@ def _install_recorder(app):
 
 
 def _add_notes(app, doctree):
-    docname = app.env.current_document.docname
+    docname = app.env.docname
     for name, (failed_docname, reason) in app.rosdoc2_import_failures.items():
         if failed_docname != docname or not doctree.children:
             continue
