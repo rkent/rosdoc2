@@ -58,6 +58,31 @@ def test_parse_wrapped_failure():
         "\\'Traceback ...\\')\\n']") == ('a.b', 'RuntimeError: broken')
 
 
+def test_parse_missing_attribute():
+    # The module was imported. Only an attribute without a value was not found.
+    traceback = (
+        'Traceback (most recent call last):\n  File "importer.py", line 1, in safe_getattr\n'
+        '    raise AttributeError(name) from exc\nAttributeError: label\n')
+    for name in ("attribute 'C.label'", "'C.label'"):
+        assert parse_failure(
+            f"autodoc: failed to import {name} from module 'a'; the following exception was "
+            f'raised:\n{traceback}') is None
+
+
+def test_parse_module_attribute_error():
+    # An AttributeError from running the module does leave it undocumented.
+    assert parse_failure(
+        "autodoc: failed to import module 'a'; the following exception was raised:\n"
+        "['Traceback ...\\n', 'ImportError: (AttributeError(\"no \\'x\\'\"), "
+        "\\'Traceback ...\\')\\n']")[0] == 'a'
+
+
+def test_parse_class_of_failed_module():
+    assert parse_failure(
+        "autodoc: failed to import class 'C' from module 'a.b'; the following exception was "
+        "raised:\nNo module named 'x'") == ('a.b', "ImportError: No module named 'x'")
+
+
 def test_harden_mock_object():
     mock_imports.harden_mock_object()
     mock = None

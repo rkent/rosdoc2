@@ -13,7 +13,7 @@ from sphinx.util import logging as sphinx_logging
 
 logger = sphinx_logging.getLogger(__name__)
 
-_FAILURE = re.compile(r"autodoc: failed to import (?:\w+ )?'([^']+)'(?: from module '([^']+)')?")
+_FAILURE = re.compile(r"autodoc: failed to import (?:(\w+) )?'([^']+)'(?: from module '([^']+)')?")
 # Sphinx wraps the original exception: "ImportError: (KeyError('x'), 'Traceback ...')".
 _WRAPPED = re.compile(r"""ImportError: \((\w+)\((['"])(.*?)\2\),""")
 _EXCEPTION = re.compile(
@@ -21,23 +21,37 @@ _EXCEPTION = re.compile(
 
 
 def parse_failure(message):
-    """Return the module name and reason from an autodoc warning, or None."""
+    """
+    Return the module name and reason from an autodoc warning, or None.
+
+    autodoc gives the same warning when a module imports but one of its members cannot be
+    found, such as a class attribute which has an annotation and no value. That is None.
+    """
     match = _FAILURE.search(message)
     if not match:
         return None
-    name, module = match.groups()
-    if module:
+    object_type, name, module = match.groups()
+    if module and object_type not in (None, 'module'):
+        name = module  # A class or function, documented by name, whose module failed.
+    elif module:
         name = f'{module}.{name}'
     # Some Sphinx versions give the traceback as the repr of a list of strings.
     message = message.replace('\\n', '\n').replace("\\'", "'")
     wrapped = _WRAPPED.search(message)
     errors = _EXCEPTION.findall(message)
+    # autodoc raises errors from importing a module again as ImportError.
+    if errors and errors[-1].startswith('AttributeError: ') and 'ImportError: ' not in message:
+        return None
+    # The message alone is given, without its type, when the error is an ImportError.
+    raised = message.partition('exception was raised:\n')[2].strip()
     if 'executes module level statement' in message:
         reason = 'The module exits when it is imported.'
     elif wrapped:
         reason = f'{wrapped.group(1)}: {wrapped.group(3)}'
     elif errors:
         reason = errors[-1]
+    elif raised and not raised.startswith(('Traceback', '[')):
+        reason = f'ImportError: {raised.splitlines()[0]}'
     else:
         reason = ''
     return name, reason[:300]
