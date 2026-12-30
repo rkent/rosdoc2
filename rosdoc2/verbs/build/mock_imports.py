@@ -7,6 +7,7 @@ mocked. The functions here are called from the conf.py that rosdoc2 generates.
 """
 
 import ast
+import glob
 import importlib
 import importlib.util
 import os
@@ -67,23 +68,114 @@ def _imported_names(tree):
     return names
 
 
-def source_imports(python_src_directory):
-    """Return the top level names imported by the modules that will be documented."""
-    names = set()
+def _parsed_files(python_src_directory):
+    """Yield the path and syntax tree of the files that will be documented."""
     for directory, subdirectories, files in os.walk(python_src_directory):
         subdirectories[:] = [d for d in subdirectories if d not in VENDOR_DIRECTORY_NAMES]
         for filename in files:
             if not filename.endswith('.py'):
                 continue
+            path = os.path.join(directory, filename)
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter('ignore')  # e.g. invalid escape sequences
-                    with open(os.path.join(directory, filename), 'rb') as f:
+                    with open(path, 'rb') as f:
                         tree = ast.parse(f.read())
             except (OSError, SyntaxError, ValueError):
                 continue  # autodoc reports these itself
-            names.update(_imported_names(tree))
+            yield path, tree
+
+
+def source_imports(python_src_directory):
+    """Return the top level names imported by the modules that will be documented."""
+    names = set()
+    for _, tree in _parsed_files(python_src_directory):
+        names.update(_imported_names(tree))
     return names
+
+
+def _own_module_names(tree, module, is_package):
+    """
+    Return the full names of modules in its own package which a file imports.
+
+    As in _imported_names(), imports guarded by ``except ImportError`` are left out.
+    """
+    top = module.split('.')[0]
+    # Relative names start from the folder the file is in.
+    parents = module.split('.') if is_package else module.split('.')[:-1]
+    constants = {
+        target.id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+        for target in node.targets if isinstance(target, ast.Name)}
+
+    names = set()
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if not node.level:
+                names.add(node.module)
+            elif node.module and node.level <= len(parents):
+                base = parents[:len(parents) - node.level + 1]
+                names.add('.'.join(base + [node.module]))
+        elif isinstance(node, ast.Try) and _catches_import_error(node):
+            nodes.extend(node.handlers + node.orelse + node.finalbody)
+        else:
+            if isinstance(node, ast.Call) and node.args and \
+                    getattr(node.func, 'id', getattr(node.func, 'attr', None)) \
+                    == 'import_c_library':
+                # rpyutils.import_c_library('._extension', 'package')
+                values = node.args + [k.value for k in node.keywords if k.arg == 'package']
+                values = [
+                    constants.get(v.id) if isinstance(v, ast.Name) else getattr(v, 'value', None)
+                    for v in values]
+                name = values[0]
+                if isinstance(name, str) and name.startswith('.'):
+                    package = values[1] if len(values) > 1 else None
+                    name = (package if isinstance(package, str) else top) + name
+                if isinstance(name, str):
+                    names.add(name)
+            nodes.extend(ast.iter_child_nodes(node))
+    return {name for name in names if name.startswith(top + '.')}
+
+
+def _first_missing(name, root):
+    """Return the shortest part of a module's name which has no file or folder, or None."""
+    parts = name.split('.')
+    for count in range(1, len(parts) + 1):
+        path = os.path.join(root, *parts[:count])
+        if os.path.isdir(path):
+            continue
+        # Python source, or a compiled module such as name.cpython-312-x86_64-linux-gnu.so
+        found = glob.glob(glob.escape(path) + '.*')
+        if any(f.endswith(('.py', '.so', '.pyd')) for f in found):
+            return None
+        return '.'.join(parts[:count])
+    return None
+
+
+def missing_own_modules(python_src_directory):
+    """
+    Return the modules of the package which it imports, but which its source does not have.
+
+    These are compiled extensions, or Python generated when the package is built. They are
+    missing even if the package is installed, as its source is found first.
+    """
+    if not python_src_directory or not os.path.isdir(python_src_directory):
+        return []
+    source = os.path.abspath(python_src_directory)
+    root = os.path.dirname(source)
+    missing = set()
+    for path, tree in _parsed_files(source):
+        parts = os.path.relpath(path, root)[:-len('.py')].split(os.sep)
+        is_package = parts[-1] == '__init__'
+        module = '.'.join(parts[:-1] if is_package else parts)
+        for name in _own_module_names(tree, module, is_package):
+            missing.add(_first_missing(name, root))
+    return sorted(missing - {None})
 
 
 def is_available(name, package_root=None):
@@ -175,6 +267,9 @@ def harden_mock_object():
         methods[f'__{operator}__'] = new_mock
     for operator in ('ge', 'gt', 'le', 'lt'):
         methods[f'__{operator}__'] = is_false
+    # "with mocked():", which must not hide an exception raised inside it.
+    methods['__enter__'] = lambda self: self
+    methods['__exit__'] = lambda self, *args: False
     methods['__float__'] = lambda self: 0.0
     methods['__index__'] = lambda self: 0
     methods['__int__'] = lambda self: 0

@@ -303,6 +303,14 @@ if rosdoc2_settings.get('enable_autodoc', True):
         pkgs_to_mock.extend(
             name for name in mock_imports.unavailable_imports(python_src_directory)
             if name not in pkgs_to_mock and name not in autodoc_mock_imports)
+        # The package's own compiled or generated modules, which its source does not have.
+        missing_own_modules = mock_imports.missing_own_modules(python_src_directory)
+        if missing_own_modules:
+            print('[rosdoc2] mocking modules of this package which are not in its source: '
+                  + ', '.join(missing_own_modules))
+        pkgs_to_mock.extend(
+            name for name in missing_own_modules
+            if name not in pkgs_to_mock and name not in autodoc_mock_imports)
     mock_imports.harden_mock_object()
     # Say on the page, and in the log, when a module could not be imported anyway.
     extensions.append('rosdoc2.verbs.build.import_report')
