@@ -24,7 +24,6 @@ import sys
 
 from jinja2 import Template
 import rosdistro
-import setuptools
 
 from ..builder import Builder
 from ..collect_inventory_files import collect_inventory_files
@@ -36,6 +35,7 @@ from ..include_links import include_links
 from ..include_user_docs import include_user_docs
 from ..mock_imports import find_vendor_directories
 from ..package_repo_url import package_repo_url
+from ..python_packages import find_python_source
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
 logger = logging.getLogger('rosdoc2')
@@ -569,18 +569,8 @@ class SphinxBuilder(Builder):
 
         # If not provided or invalid, try to find the python source directory
         if not python_src_directory:
-            search_dirs = ['.', 'src']
-            for search_dir in search_dirs:
-                where = os.path.abspath(os.path.join(package_xml_directory, search_dir))
-                package_list = setuptools.find_packages(where=where)
-                if self.build_context.package.name in package_list:
-                    python_src_directory = \
-                        os.path.abspath(
-                            os.path.join(
-                                where,
-                                self.build_context.package.name))
-                if python_src_directory:
-                    break
+            python_src_directory = find_python_source(
+                package_xml_directory, self.build_context.package.name)
 
         # We will ultimately run the sphinx project from a wrapped directory. Create it now,
         # so that we can put generated items there.

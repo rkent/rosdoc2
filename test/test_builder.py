@@ -191,6 +191,21 @@ def test_mock_imports(module_dir):
         ])
 
 
+def test_cmake_alt_python(module_dir):
+    """Test Python with another name than the package, and ament_cmake_python undeclared."""
+    PKG_NAME = 'cmake_alt_python'
+    do_build_package(DATAPATH / PKG_NAME, module_dir)
+
+    do_test_package(
+        PKG_NAME, module_dir,
+        includes=['python api'],
+        file_includes=['alt_name.html', 'alt_name.node.html'],
+        fragments=[('alt_name.node.html', 'a class with an attribute which has no value')])
+
+    page = module_dir / 'output' / PKG_NAME / 'alt_name.node.html'
+    assert 'could not be imported' not in page.read_text()
+
+
 def test_src_python(module_dir):
     PKG_NAME = 'src_python'
     do_build_package(DATAPATH / PKG_NAME, module_dir)

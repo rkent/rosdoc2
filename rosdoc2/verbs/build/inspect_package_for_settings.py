@@ -21,6 +21,7 @@ from .build_context import BuildContext
 from .builders import create_builder_by_name
 from .create_format_map_from_package import create_format_map_from_package
 from .parse_rosdoc2_yaml import parse_rosdoc2_yaml
+from .python_packages import cmake_python_packages
 
 logger = logging.getLogger('rosdoc2')
 
@@ -66,7 +67,8 @@ settings: {{
     ## This setting is relevant mostly if the standard Python package layout cannot
     ## be assumed for 'sphinx-apidoc' invocation. The user can provide the path
     ## (relative to the 'package.xml' file) where the Python modules defined by this
-    ## package are located.
+    ## package are located. By default this is a folder with the name of the package, there
+    ## or in 'src', or else the Python package installed by 'CMakeLists.txt' or 'setup.py'.
     # python_source: '{package_name}',
 
     ## This setting, if true, attempts to run `doxygen` and the `breathe`/`exhale`
@@ -213,6 +215,9 @@ def inspect_package_for_settings(package, tool_options):
     for depends in package['buildtool_depends']:
         if str(depends) == 'ament_cmake_python':
             build_context.ament_cmake_python = True
+    # Some packages use it without declaring it, or declare it as another type of dependency.
+    if cmake_python_packages(os.path.dirname(os.path.abspath(package.filename))):
+        build_context.ament_cmake_python = True
     configs = list(yaml.load_all(rosdoc_config_file, Loader=yaml.SafeLoader))
 
     (settings_dict, builders_list) = parse_rosdoc2_yaml(configs, build_context)
@@ -274,7 +279,8 @@ def inspect_package_for_settings(package, tool_options):
                                                 f'property <{builder_k}> with <{builder_v}>')
                                     user_builder[user_builder_name][builder_k] = builder_v
 
-    # if None, python_source is set to either './<package.name>' or 'src/<package.name>'
+    # if None, python_source is './<package.name>', 'src/<package.name>', or the Python package
+    # which CMakeLists.txt or setup.py installs
     build_context.python_source = settings_dict.get('python_source', None)
     build_context.always_run_doxygen = settings_dict.get('always_run_doxygen', False)
     build_context.never_run_doxygen = settings_dict.get('never_run_doxygen', False)
