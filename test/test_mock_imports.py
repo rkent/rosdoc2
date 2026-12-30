@@ -2,6 +2,7 @@
 
 import importlib
 
+import pytest
 from rosdoc2.verbs.build import mock_imports
 from rosdoc2.verbs.build.import_report import parse_failure
 
@@ -32,6 +33,32 @@ def test_unavailable_imports(tmp_path, monkeypatch):
     assert mock_imports.unavailable_imports(str(source)) == [
         'launch_like', 'rosdoc2_test_fallback', 'rosdoc2_test_late', 'rosdoc2_test_missing']
     assert mock_imports.find_vendor_directories(str(source)) == [str(source / 'vendor')]
+
+
+def test_missing_own_modules(tmp_path):
+    source = tmp_path / 'pkg'
+    (source / 'sub').mkdir(parents=True)
+    (source / '__init__.py').write_text('from pkg._absolute import *\n')
+    (source / 'here.py').write_text('')
+    (source / 'built.cpython-312-x86_64-linux-gnu.so').write_text('')
+    (source / '_library.pyi').write_text('')  # only type hints
+    (source / 'sub' / '__init__.py').write_text('from ._relative import thing\n')
+    (source / 'sub' / 'module.py').write_text(
+        'import other.missing\n'
+        'import pkg.here, pkg.built, pkg.sub.module\n'
+        'from . import name\n'
+        'from .. import name\n'
+        'from ..here import name\n'
+        'from .._parent import name\n'
+        'from pkg.generated.deep import name\n'
+        'package = "pkg"\n'
+        'x = import_c_library("._library", package)\n'
+        'try:\n'
+        '    from pkg._optional import name\n'
+        'except ImportError:\n'
+        '    pass\n')
+    assert mock_imports.missing_own_modules(str(source)) == [
+        'pkg._absolute', 'pkg._library', 'pkg._parent', 'pkg.generated', 'pkg.sub._relative']
 
 
 def test_dependencies_to_mock(tmp_path, monkeypatch):
@@ -105,6 +132,11 @@ def test_harden_mock_object():
 
         class Subclass(mocked.Base, option=True):
             pass
+
+        with mocked.context('PATH') as value:
+            assert value is not None
+        with pytest.raises(ValueError), mocked.context():
+            raise ValueError()
 
         assert mocked.Type | None is not None
         assert int(-mocked.VALUE * 2 + mocked.OTHER) == 0

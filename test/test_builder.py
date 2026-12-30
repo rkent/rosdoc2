@@ -186,6 +186,7 @@ def test_mock_imports(module_dir):
         file_excludes=['mock_imports.vendor.html', 'mock_imports.vendor.copied.third.html'],
         fragments=[
             ('mock_imports.undeclared.html', 'a class with a mocked base class'),
+            ('mock_imports.compiled.html', 'return what the compiled module computes'),
             ('mock_imports.broken.html', 'could not be imported'),
             ('mock_imports.broken.html', 'deliberately broken'),
         ])
