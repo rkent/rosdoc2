@@ -17,7 +17,7 @@ _FAILURE = re.compile(r"autodoc: failed to import (?:(\w+) )?'([^']+)'(?: from m
 # Sphinx wraps the original exception: "ImportError: (KeyError('x'), 'Traceback ...')".
 _WRAPPED = re.compile(r"""ImportError: \((\w+)\((['"])(.*?)\2\),""")
 _EXCEPTION = re.compile(
-    r'^((?:\w+\.)*[A-Z]\w*(?:Error|Exception|NotFound): .*)$', re.MULTILINE)
+    r"""(?:^|, ['"])((?:\w+\.)*[A-Z]\w*(?:Error|Exception|NotFound): .*)$""", re.MULTILINE)
 
 
 def parse_failure(message):

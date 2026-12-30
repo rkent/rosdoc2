@@ -58,6 +58,14 @@ def test_parse_wrapped_failure():
         "\\'Traceback ...\\')\\n']") == ('a.b', 'RuntimeError: broken')
 
 
+def test_parse_missing_module_in_list():
+    assert parse_failure(
+        "autodoc: failed to import module 'b' from module 'a'; the following exception was "
+        "raised:\n['Traceback ...\\n', '  File ...\\n', "
+        '"ModuleNotFoundError: No module named \'x\'\\n"]') == (
+            'a.b', "ModuleNotFoundError: No module named 'x'")
+
+
 def test_parse_missing_attribute():
     # The module was imported. Only an attribute without a value was not found.
     traceback = (
