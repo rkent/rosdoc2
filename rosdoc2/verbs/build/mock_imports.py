@@ -9,6 +9,7 @@ mocked. The functions here are called from the conf.py that rosdoc2 generates.
 import ast
 import glob
 import importlib
+import importlib.machinery
 import importlib.util
 import os
 import sys
@@ -94,9 +95,9 @@ def source_imports(python_src_directory):
     return names
 
 
-def _own_module_names(tree, module, is_package):
+def _full_module_names(tree, module, is_package):
     """
-    Return the full names of modules in its own package which a file imports.
+    Return the full names of the modules which a file imports.
 
     As in _imported_names(), imports guarded by ``except ImportError`` are left out.
     """
@@ -139,7 +140,19 @@ def _own_module_names(tree, module, is_package):
                 if isinstance(name, str):
                     names.add(name)
             nodes.extend(ast.iter_child_nodes(node))
-    return {name for name in names if name.startswith(top + '.')}
+    return names
+
+
+def _imported_modules(source):
+    """Return the full names of the modules imported by the files that will be documented."""
+    root = os.path.dirname(source)
+    names = set()
+    for path, tree in _parsed_files(source):
+        parts = os.path.relpath(path, root)[:-len('.py')].split(os.sep)
+        is_package = parts[-1] == '__init__'
+        module = '.'.join(parts[:-1] if is_package else parts)
+        names.update(_full_module_names(tree, module, is_package))
+    return names
 
 
 def _first_missing(name, root):
@@ -168,13 +181,9 @@ def missing_own_modules(python_src_directory):
         return []
     source = os.path.abspath(python_src_directory)
     root = os.path.dirname(source)
-    missing = set()
-    for path, tree in _parsed_files(source):
-        parts = os.path.relpath(path, root)[:-len('.py')].split(os.sep)
-        is_package = parts[-1] == '__init__'
-        module = '.'.join(parts[:-1] if is_package else parts)
-        for name in _own_module_names(tree, module, is_package):
-            missing.add(_first_missing(name, root))
+    own = os.path.basename(source) + '.'
+    missing = {
+        _first_missing(name, root) for name in _imported_modules(source) if name.startswith(own)}
     return sorted(missing - {None})
 
 
@@ -207,6 +216,50 @@ def unavailable_imports(python_src_directory):
     root = os.path.dirname(source)
     names = source_imports(source) - _PLATFORM_MODULES - {os.path.basename(source)}
     return sorted(name for name in names if not is_available(name, root))
+
+
+def _is_on_disk(name):
+    """Check, without importing anything, that the file or folder of a module is found."""
+    parts = name.split('.')
+    spec = importlib.util.find_spec(parts[0])
+    for count in range(2, len(parts) + 1):
+        if spec is None or spec.submodule_search_locations is None:
+            return False
+        spec = importlib.machinery.PathFinder.find_spec(
+            '.'.join(parts[:count]), list(spec.submodule_search_locations))
+    return spec is not None
+
+
+def missing_submodules(python_src_directory, mocked=()):
+    """
+    Return the modules the package imports which its installed dependencies do not have.
+
+    This happens when the installed version of a dependency is not the one the source was
+    written for. Only the missing module is returned, so the rest of the dependency is used.
+
+    :param mocked: names of modules which will be mocked anyway
+    """
+    if not python_src_directory or not os.path.isdir(python_src_directory):
+        return []
+    source = os.path.abspath(python_src_directory)
+    root = os.path.dirname(source)
+    skipped = _PLATFORM_MODULES | {os.path.basename(source)} | set(mocked)
+    missing = set()
+    for name in sorted(_imported_modules(source)):
+        parts = name.split('.')
+        if any('.'.join(parts[:count]) in skipped for count in range(1, len(parts) + 1)):
+            continue
+        if len(parts) == 1 or not is_available(parts[0], root) or _is_on_disk(name):
+            continue
+        # Some modules have no file, os.path and six.moves for instance. Importing tells.
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as e:
+            if e.name and '.' in e.name and (name + '.').startswith(e.name + '.'):
+                missing.add(e.name)
+        except (Exception, SystemExit):  # noqa: B902
+            pass  # Broken for another reason, which autodoc reports.
+    return sorted(missing)
 
 
 def dependencies_to_mock(dependencies, python_src_directory=None):
