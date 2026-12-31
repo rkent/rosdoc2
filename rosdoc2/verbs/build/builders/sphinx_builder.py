@@ -311,6 +311,13 @@ if rosdoc2_settings.get('enable_autodoc', True):
         pkgs_to_mock.extend(
             name for name in missing_own_modules
             if name not in pkgs_to_mock and name not in autodoc_mock_imports)
+        # Modules missing from the installed version of a dependency.
+        missing_submodules = mock_imports.missing_submodules(
+            python_src_directory, pkgs_to_mock + autodoc_mock_imports)
+        if missing_submodules:
+            print('[rosdoc2] mocking modules which the installed packages do not have: '
+                  + ', '.join(missing_submodules))
+        pkgs_to_mock.extend(missing_submodules)
     mock_imports.harden_mock_object()
     # Say on the page, and in the log, when a module could not be imported anyway.
     extensions.append('rosdoc2.verbs.build.import_report')

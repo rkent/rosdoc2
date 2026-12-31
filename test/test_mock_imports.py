@@ -61,6 +61,39 @@ def test_missing_own_modules(tmp_path):
         'pkg._absolute', 'pkg._library', 'pkg._parent', 'pkg.generated', 'pkg.sub._relative']
 
 
+def test_missing_submodules(tmp_path, monkeypatch):
+    installed = tmp_path / 'installed'
+    package = installed / 'rosdoc2_test_old'
+    (package / 'sub').mkdir(parents=True)
+    # A module without a file, as in six.moves.
+    (package / '__init__.py').write_text(
+        'import sys, types\n'
+        'sys.modules[__name__ + ".dynamic"] = types.ModuleType("dynamic")\n')
+    (package / 'here.py').write_text('')
+    (package / 'sub' / '__init__.py').write_text('')
+    (installed / 'rosdoc2_test_broken.py').write_text('raise SystemExit(1)\n')
+    source = tmp_path / 'source' / 'pkg'
+    source.mkdir(parents=True)
+    (source / '__init__.py').write_text(
+        'import os.path\n'
+        'import rosdoc2_test_old.dynamic, rosdoc2_test_old.here, rosdoc2_test_old.here.deep\n'
+        'import rosdoc2_test_broken.sub\n'
+        'import rosdoc2_test_missing.sub\n'
+        'import pkg.own_missing\n'
+        'from rosdoc2_test_old import name\n'
+        'from rosdoc2_test_old.new.deep import name\n'
+        'from rosdoc2_test_old.sub.new import name\n'
+        'try:\n'
+        '    import rosdoc2_test_old.optional\n'
+        'except ImportError:\n'
+        '    pass\n')
+    monkeypatch.syspath_prepend(str(installed))
+    monkeypatch.syspath_prepend(str(source.parent))
+    assert mock_imports.missing_submodules(str(source)) == [
+        'rosdoc2_test_old.here.deep', 'rosdoc2_test_old.new', 'rosdoc2_test_old.sub.new']
+    assert mock_imports.missing_submodules(str(source), ['rosdoc2_test_old']) == []
+
+
 def test_dependencies_to_mock(tmp_path, monkeypatch):
     (tmp_path / 'rosdoc2_test_raises.py').write_text('raise RuntimeError("broken")\n')
     monkeypatch.syspath_prepend(str(tmp_path))
