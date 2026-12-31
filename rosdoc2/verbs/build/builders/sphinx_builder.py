@@ -323,6 +323,7 @@ if rosdoc2_settings.get('enable_autodoc', True):
     extensions.append('rosdoc2.verbs.build.import_report')
 
     autodoc_mock_imports.extend(pkgs_to_mock)
+    mock_imports.mock_versions(autodoc_mock_imports)
 
     if len(autodoc_mock_imports) > 0:
         joined_imports = "', '".join(autodoc_mock_imports)

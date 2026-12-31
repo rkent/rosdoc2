@@ -1,6 +1,7 @@
 """Tests of the choice of modules to mock."""
 
 import importlib
+import importlib.metadata
 
 import pytest
 from rosdoc2.verbs.build import mock_imports
@@ -33,6 +34,39 @@ def test_unavailable_imports(tmp_path, monkeypatch):
     assert mock_imports.unavailable_imports(str(source)) == [
         'launch_like', 'rosdoc2_test_fallback', 'rosdoc2_test_late', 'rosdoc2_test_missing']
     assert mock_imports.find_vendor_directories(str(source)) == [str(source / 'vendor')]
+
+
+def test_unavailable_imports_without_fallback(tmp_path):
+    source = tmp_path / 'pkg'
+    source.mkdir()
+    (source / '__init__.py').write_text(
+        'import sys\n'
+        'try:\n'
+        '    import rosdoc2_test_exits\n'
+        'except ImportError:\n'
+        '    print("not found")\n'
+        '    sys.exit(1)\n'
+        'try:\n'
+        '    import rosdoc2_test_raises\n'
+        'except ModuleNotFoundError as e:\n'
+        '    raise ModuleNotFoundError("please install") from e\n'
+        'try:\n'
+        '    import rosdoc2_test_optional\n'
+        'except ImportError:\n'
+        '    rosdoc2_test_optional = None\n')
+    assert mock_imports.unavailable_imports(str(source)) == [
+        'rosdoc2_test_exits', 'rosdoc2_test_raises']
+
+
+def test_mock_versions(monkeypatch):
+    installed = importlib.metadata.version('pytest')
+    # Restores the function which mock_versions() replaces.
+    monkeypatch.setattr(importlib.metadata, 'version', importlib.metadata.version)
+    mock_imports.mock_versions(['rosdoc2_test_mocked', 'pytest'])
+    assert importlib.metadata.version('rosdoc2-test.Mocked') == '9999.0.0'
+    assert importlib.metadata.version('pytest') == installed
+    with pytest.raises(importlib.metadata.PackageNotFoundError):
+        importlib.metadata.version('rosdoc2_test_other')
 
 
 def test_missing_own_modules(tmp_path):
@@ -171,6 +205,8 @@ def test_harden_mock_object():
         with pytest.raises(ValueError), mocked.context():
             raise ValueError()
 
+        mocked.REGISTRY['key'] = 'value'
+        del mocked.REGISTRY['key']
         assert mocked.Type | None is not None
         assert int(-mocked.VALUE * 2 + mocked.OTHER) == 0
         assert not mocked.VALUE > 1

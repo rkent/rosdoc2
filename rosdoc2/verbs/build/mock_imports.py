@@ -10,8 +10,10 @@ import ast
 import glob
 import importlib
 import importlib.machinery
+import importlib.metadata
 import importlib.util
 import os
+import re
 import sys
 import warnings
 
@@ -37,8 +39,20 @@ def find_vendor_directories(python_src_directory):
     return sorted(found)
 
 
+def _gives_up(handler):
+    """Check if an exception handler ends by raising or exiting, so it has no fallback."""
+    last = handler.body[-1]
+    if isinstance(last, ast.Raise):
+        return True
+    call = last.value if isinstance(last, ast.Expr) else None
+    return isinstance(call, ast.Call) and \
+        getattr(call.func, 'id', getattr(call.func, 'attr', None)) in ('_exit', 'exit', 'quit')
+
+
 def _catches_import_error(node):
     for handler in node.handlers:
+        if _gives_up(handler):
+            continue
         types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
         if any(t is None or getattr(t, 'id', None) in _IMPORT_ERRORS for t in types):
             return True
@@ -50,8 +64,8 @@ def _imported_names(tree):
     Return the top level names of the modules a file imports unconditionally.
 
     Imports guarded by ``except ImportError`` are left out: the code has a fallback for a
-    missing module, which a mock would prevent it from using. Relative imports are the
-    package's own.
+    missing module, which a mock would prevent it from using. That is not so if all it does
+    is raise another error or exit. Relative imports are the package's own.
     """
     names = set()
     nodes = [tree]
@@ -285,6 +299,29 @@ def dependencies_to_mock(dependencies, python_src_directory=None):
     return to_mock
 
 
+def mock_versions(mocked):
+    """
+    Give mocked packages a version, high enough to pass a check for a minimum one.
+
+    Some packages check the version of a dependency when imported, and exit without it.
+    """
+    def normalize(name):
+        return re.sub(r'[-_.]+', '_', name).lower()
+
+    names = {normalize(name) for name in mocked}
+    installed_version = importlib.metadata.version
+
+    def version(distribution_name):
+        try:
+            return installed_version(distribution_name)
+        except importlib.metadata.PackageNotFoundError:
+            if normalize(distribution_name) in names:
+                return '9999.0.0'
+            raise
+
+    importlib.metadata.version = version
+
+
 def harden_mock_object():
     """
     Let autodoc's mock objects survive more of what module level code does with them.
@@ -323,6 +360,9 @@ def harden_mock_object():
     # "with mocked():", which must not hide an exception raised inside it.
     methods['__enter__'] = lambda self: self
     methods['__exit__'] = lambda self, *args: False
+    # "mocked.REGISTRY[key] = value"
+    methods['__setitem__'] = lambda self, key, value: None
+    methods['__delitem__'] = lambda self, key: None
     methods['__float__'] = lambda self: 0.0
     methods['__index__'] = lambda self: 0
     methods['__int__'] = lambda self: 0
