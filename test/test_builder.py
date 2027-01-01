@@ -174,6 +174,39 @@ def test_only_python(module_dir):
                     fragments=fragments)
 
 
+def test_mock_imports(module_dir):
+    """Test documenting Python which imports modules that are not installed."""
+    PKG_NAME = 'mock_imports'
+    do_build_package(DATAPATH / PKG_NAME, module_dir)
+
+    do_test_package(
+        PKG_NAME, module_dir,
+        includes=[PKG_NAME],
+        file_includes=['mock_imports.undeclared.html'],
+        file_excludes=['mock_imports.vendor.html', 'mock_imports.vendor.copied.third.html'],
+        fragments=[
+            ('mock_imports.undeclared.html', 'a class with a mocked base class'),
+            ('mock_imports.compiled.html', 'return what the compiled module computes'),
+            ('mock_imports.broken.html', 'could not be imported'),
+            ('mock_imports.broken.html', 'deliberately broken'),
+        ])
+
+
+def test_cmake_alt_python(module_dir):
+    """Test Python with another name than the package, and ament_cmake_python undeclared."""
+    PKG_NAME = 'cmake_alt_python'
+    do_build_package(DATAPATH / PKG_NAME, module_dir)
+
+    do_test_package(
+        PKG_NAME, module_dir,
+        includes=['python api'],
+        file_includes=['alt_name.html', 'alt_name.node.html'],
+        fragments=[('alt_name.node.html', 'a class with an attribute which has no value')])
+
+    page = module_dir / 'output' / PKG_NAME / 'alt_name.node.html'
+    assert 'could not be imported' not in page.read_text()
+
+
 def test_src_python(module_dir):
     PKG_NAME = 'src_python'
     do_build_package(DATAPATH / PKG_NAME, module_dir)

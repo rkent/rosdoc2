@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import glob
 from importlib import resources
 import json
 import logging
@@ -23,7 +24,6 @@ import sys
 
 from jinja2 import Template
 import rosdistro
-import setuptools
 
 from ..builder import Builder
 from ..collect_inventory_files import collect_inventory_files
@@ -33,10 +33,27 @@ from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
+from ..mock_imports import find_vendor_directories
 from ..package_repo_url import package_repo_url
+from ..python_packages import find_python_source
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
 logger = logging.getLogger('rosdoc2')
+
+
+def python_command(module, function):
+    """
+    Return a command running a module's command line function with this Python.
+
+    The sphinx-build found on PATH may belong to another interpreter (a venv using the
+    system's Sphinx), where the generated conf.py cannot import rosdoc2.
+    """
+    # Not "-m": that would put the current directory on sys.path, as a script does not.
+    return [
+        sys.executable, '-c',
+        f'import sys; del sys.path[0]; from {module} import {function}; '
+        f'sys.exit({function}(sys.argv[1:]))',
+    ]
 
 
 def esc_backslash(path):
@@ -165,6 +182,10 @@ rosdoc2_settings = {{
     ## This setting, if True, will ensure autodoc is part of the 'extensions'.
     # 'enable_autodoc': True,
 
+    ## This setting, if True, will mock every module which the package imports but which
+    ## is not installed, whether or not package.xml declares it.
+    # 'mock_unavailable_imports': True,
+
     ## This setting, if True, will ensure intersphinx is part of the 'extensions'.
     # 'enable_intersphinx': True,
 
@@ -269,16 +290,45 @@ if rosdoc2_settings.get('enable_autodoc', True):
     print('[rosdoc2] enabling autodoc')
     extensions.append('sphinx.ext.autodoc')
 
-    import importlib
-    for exec_depend in {exec_depends}:
-        try:
-            # Some python dependencies may be dist packages.
-            exec_depend = exec_depend.split("python3-")[-1].split("-pip")[0].replace('-', '_')
-            importlib.import_module(exec_depend)
-        except ImportError:
-            pkgs_to_mock.append(exec_depend)
+    from rosdoc2.verbs.build import mock_imports
+    python_src_directory = '{python_src_directory}'
+    if python_src_directory == 'None':
+        python_src_directory = None
+
+    # Some packages need these when they are imported.
+    os.environ.setdefault('USER', 'user')
+    mock_imports.find_own_share_directory('{package.name}', '{package_directory}')
+
+    # Declared dependencies which are not installed.
+    pkgs_to_mock.extend(
+        mock_imports.dependencies_to_mock({exec_depends}, python_src_directory))
+    # Anything else the code imports which is not installed, declared or not.
+    if rosdoc2_settings.get('mock_unavailable_imports', True):
+        pkgs_to_mock.extend(
+            name for name in mock_imports.unavailable_imports(python_src_directory)
+            if name not in pkgs_to_mock and name not in autodoc_mock_imports)
+        # The package's own compiled or generated modules, which its source does not have.
+        missing_own_modules = mock_imports.missing_own_modules(python_src_directory)
+        if missing_own_modules:
+            print('[rosdoc2] mocking modules of this package which are not in its source: '
+                  + ', '.join(missing_own_modules))
+        pkgs_to_mock.extend(
+            name for name in missing_own_modules
+            if name not in pkgs_to_mock and name not in autodoc_mock_imports)
+        # Modules missing from the installed version of a dependency.
+        missing_submodules = mock_imports.missing_submodules(
+            python_src_directory, pkgs_to_mock + autodoc_mock_imports)
+        if missing_submodules:
+            print('[rosdoc2] mocking modules which the installed packages do not have: '
+                  + ', '.join(missing_submodules))
+        pkgs_to_mock.extend(missing_submodules)
+    mock_imports.harden_mock_object()
+    # Say on the page, and in the log, when a module could not be imported anyway.
+    extensions.append('rosdoc2.verbs.build.import_report')
 
     autodoc_mock_imports.extend(pkgs_to_mock)
+    mock_imports.mock_versions(autodoc_mock_imports)
+    mock_imports.import_circular_modules(python_src_directory, autodoc_mock_imports)
 
     if len(autodoc_mock_imports) > 0:
         joined_imports = "', '".join(autodoc_mock_imports)
@@ -540,18 +590,8 @@ class SphinxBuilder(Builder):
 
         # If not provided or invalid, try to find the python source directory
         if not python_src_directory:
-            search_dirs = ['.', 'src']
-            for search_dir in search_dirs:
-                where = os.path.abspath(os.path.join(package_xml_directory, search_dir))
-                package_list = setuptools.find_packages(where=where)
-                if self.build_context.package.name in package_list:
-                    python_src_directory = \
-                        os.path.abspath(
-                            os.path.join(
-                                where,
-                                self.build_context.package.name))
-                if python_src_directory:
-                    break
+            python_src_directory = find_python_source(
+                package_xml_directory, self.build_context.package.name)
 
         # We will ultimately run the sphinx project from a wrapped directory. Create it now,
         # so that we can put generated items there.
@@ -746,6 +786,8 @@ Index
             'package_depends': package_depends,
             'package_licenses': ', '.join(package.licenses),
             'package_version_short': '.'.join(package.version.split('.')[0:2]),
+            'package_directory': esc_backslash(
+                os.path.abspath(os.path.dirname(package.filename))),
             'python_src_directory': esc_backslash(python_src_directory),
             'show_doxygen_html': self.build_context.show_doxygen_html,
             'user_conf_py_filename': esc_backslash(
@@ -771,14 +813,16 @@ Index
                     'If this is package does not have a standard Python package layout, '
                     "please specify the Python source in 'rosdoc2.yaml'.")
             else:
-                cmd = [
-                    'sphinx-apidoc',
+                cmd = python_command('sphinx.ext.apidoc', 'main') + [
                     '-o', wrapped_sphinx_directory,
                     '-e',  # Document each module in its own page.
                     python_src_directory,
                 ]
+                # Further arguments are paths to leave out: copies of third-party code.
+                cmd += [glob.escape(d) for d in find_vendor_directories(python_src_directory)]
                 logger.info(
-                    f"Running sphinx-apidoc: '{' '.join(cmd)}' in '{wrapped_sphinx_directory}'"
+                    f"Running sphinx-apidoc on '{python_src_directory}' "
+                    f"in '{wrapped_sphinx_directory}'"
                 )
                 completed_process = subprocess.run(cmd, cwd=wrapped_sphinx_directory,
                                                    stdout=sys.stdout, stderr=sys.stderr)
@@ -791,13 +835,12 @@ Index
         # Invoke Sphinx-build.
         sphinx_output_dir = os.path.abspath(
             os.path.join(wrapped_sphinx_directory, 'sphinx_output'))
-        cmd = [
-            'sphinx-build',
+        cmd = python_command('sphinx.cmd.build', 'main') + [
             wrapped_sphinx_directory,
             sphinx_output_dir,
         ]
         logger.info(
-            f"Running Sphinx-build: '{' '.join(cmd)}' in '{wrapped_sphinx_directory}'"
+            f"Running Sphinx-build on '{wrapped_sphinx_directory}'"
         )
         completed_process = subprocess.run(cmd, cwd=wrapped_sphinx_directory,
                                            stdout=sys.stdout, stderr=sys.stderr)

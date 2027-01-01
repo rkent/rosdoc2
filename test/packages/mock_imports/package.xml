@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>mock_imports</name>
+  <version>0.1.2</version>
+  <description>A package importing things which are not installed</description>
+  <maintainer email="you@example.com">Some One</maintainer>
+  <license>Apache License 2.0</license>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
