@@ -33,6 +33,7 @@ from ..generate_interface_docs import generate_interface_docs
 from ..generate_ros_package_dependencies import generate_ros_package_dependencies
 from ..include_links import include_links
 from ..include_user_docs import include_user_docs
+from ..intersphinx_mapping import create_intersphinx_mapping
 from ..package_repo_url import package_repo_url
 from ..standard_documents import generate_standard_document_files, locate_standard_documents
 
@@ -108,6 +109,11 @@ exhale_args = {{}}
 breathe_projects = {{}}
 master_doc = 'index'
 intersphinx_mapping = {{ {intersphinx_mapping_extensions} }}
+# Inventories may be fetched from the internet, do not wait forever for them.
+intersphinx_timeout = 10
+# By default Sphinx claims to be a browser, and docs.ros.org then asks it to prove that it is
+# not a bot instead of sending the inventory. Say what this is.
+user_agent = 'rosdoc2'
 
 source_suffix = {{
     '.rst': 'restructuredtext',
@@ -647,38 +653,39 @@ Index
                     user_doc_dir, wrapped_sphinx_directory, package_xml_directory)
                 logger.info(f'doc_directories: {doc_directories}')
 
-        # Collect intersphinx mapping extensions from discovered inventory files.
-        inventory_files = \
-            collect_inventory_files(
-                self.build_context.tool_options.cross_reference_directory,
-                {
-                    d.name
-                    for d in package.build_depends + package.exec_depends + package.doc_depends
-                }
-            )
-        base_url = self.build_context.tool_options.base_url
-        intersphinx_mapping_extensions = [
-            f"'{package_name}': "
-            f"('{base_url}/{package_name}/{inventory_dict['location_data']['relative_root']}', "
-            f"'{esc_backslash(os.path.abspath(inventory_dict['inventory_file']))}')"
-            for package_name, inventory_dict in inventory_files.items()
-            # Exclude ourselves.
-            if package_name != self.build_context.package.name
-        ]
-
-        # Collect package-only exec_depends
+        # Find which dependencies are ROS packages.
         exec_depends = package.exec_depends
+        depend_names = {
+            d.name for d in package.build_depends + exec_depends + package.doc_depends
+        } - {package.name}
         ros_distro = os.environ.get('ROS_DISTRO')
         if not ros_distro:
             logger.warning('ROS_DISTRO not set, cannot check ros package dependencies')
-        package_depends = []
-        if exec_depends and ros_distro:
-            index = rosdistro.get_index(rosdistro.get_index_url())
-            dist_file = rosdistro.get_distribution_file(index, ros_distro)
-            rosdistro_packages = dist_file.release_packages
-            for exec_depend in exec_depends:
-                if exec_depend.name in rosdistro_packages:
-                    package_depends.append(exec_depend.name)
+        rosdistro_packages = {}
+        if depend_names and ros_distro:
+            try:
+                index = rosdistro.get_index(rosdistro.get_index_url())
+                dist_file = rosdistro.get_distribution_file(index, ros_distro)
+                rosdistro_packages = dist_file.release_packages
+            except Exception as e:  # noqa: B902
+                # Only the list of exec_depends must have this, cross references are optional.
+                if exec_depends:
+                    raise
+                logger.warning(f'Cannot check ros package dependencies: {e}')
+        package_depends = [d.name for d in exec_depends if d.name in rosdistro_packages]
+
+        # Collect intersphinx mapping extensions from discovered inventory files, and from
+        # the hosted documentation of other ROS packages.
+        inventory_files = collect_inventory_files(
+            self.build_context.tool_options.cross_reference_directory, depend_names)
+        intersphinx_mapping_extensions = [
+            f'{name!r}: {value!r}'
+            for name, value in create_intersphinx_mapping(
+                self.build_context.tool_options.base_url,
+                inventory_files,
+                {name for name in depend_names if name in rosdistro_packages},
+            ).items()
+        ]
 
         # Generate ros package dependencies rst file
         if package_depends and ros_distro:
