@@ -35,7 +35,7 @@ The tool follows these steps:
   - generate interface documentation if any.
   - generate documentation links to standard documents like README and CHANGELOG.
   - process user documentation if any.
-  - locate any intersphinx files (containing links to other documentation).
+  - locate any intersphinx files (containing links to other documentation). For each dependency, the file in the cross reference directory is used if there is one. Otherwise, if `ROS_DISTRO` is set and the dependency is a released ROS package, Sphinx fetches the file from the package's documentation under `--base-url`. (Doxygen tag files are only used from the cross reference directory.)
   - include various items in package.xml as documentation.
   - locate a user-specified conf.py, or generate a default version from a template.
   - create an overall project conf.py and index.rst from templates.

@@ -80,9 +80,10 @@ def prepare_arguments(parser):
     parser.add_argument(
         '--base-url',
         '-u',
-        default='http://docs.ros.org/en/latest/p',
+        default=f"https://docs.ros.org/en/{os.environ.get('ROS_DISTRO') or 'rolling'}/p",
         help=(
-            'base url where the package docs will be hosted, used to configure tag files'
+            'base url where the package docs are hosted, used for links to other packages and to'
+            ' fetch inventory files missing from the cross reference directory'
             ' (default: %(default)s)'
         ),
     )
