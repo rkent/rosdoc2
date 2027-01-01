@@ -279,12 +279,16 @@ def missing_submodules(python_src_directory, mocked=()):
 def dependencies_to_mock(dependencies, python_src_directory=None):
     """Return the module names of package.xml dependencies that cannot be imported."""
     root = None
+    own_name = None
     if python_src_directory:
-        root = os.path.dirname(os.path.abspath(python_src_directory))
+        root, own_name = os.path.split(os.path.abspath(python_src_directory))
     to_mock = []
     for dependency in dependencies:
         # Some python dependencies may be dist packages.
         name = dependency.split('python3-')[-1].split('-pip')[0].replace('-', '_')
+        if name == own_name:
+            # A ROS package with the same name as the Python package being documented.
+            continue
         available = is_available(name, root)
         if available:
             try:
@@ -320,6 +324,18 @@ def mock_versions(mocked):
             raise
 
     importlib.metadata.version = version
+
+
+def _class_annotations(cls):
+    """Return the annotations of a class, or an empty dictionary if they have errors."""
+    try:
+        if sys.version_info >= (3, 14):
+            import annotationlib
+            # Names which are not defined yet do not raise.
+            return annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+        return dict(cls.__dict__.get('__annotations__', {}))
+    except Exception:  # noqa: B902
+        return {}
 
 
 def harden_mock_object():
@@ -381,6 +397,19 @@ def harden_mock_object():
 
         getattr_without_wrapped.rosdoc2_wrapper = True
         mock_class.__getattr__ = getattr_without_wrapped
+
+    # A class with a mocked decorator is replaced by a mock, which autodoc sees through. Code
+    # which reads the annotations of the class does not, so the mock needs to have them.
+    original_call = mock_class.__call__
+    if not getattr(original_call, 'rosdoc2_wrapper', False):
+        def call_with_annotations(self, *args, **kwargs):
+            result = original_call(self, *args, **kwargs)
+            if len(args) == 1 and not kwargs and isinstance(args[0], type):
+                result.__annotations__ = _class_annotations(args[0])
+            return result
+
+        call_with_annotations.rosdoc2_wrapper = True
+        mock_class.__call__ = call_with_annotations
 
     for name, method in methods.items():
         if name not in vars(mock_class):

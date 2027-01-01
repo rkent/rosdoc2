@@ -136,6 +136,16 @@ def test_dependencies_to_mock(tmp_path, monkeypatch):
     ) == ['rosdoc2_test_missing', 'rosdoc2_test_raises']
 
 
+def test_dependency_named_as_own_package(tmp_path, monkeypatch):
+    source = tmp_path / 'rosdoc2_test_own'
+    source.mkdir()
+    (source / '__init__.py').write_text('from rosdoc2_test_own._compiled import name\n')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert mock_imports.dependencies_to_mock(
+        ['rosdoc2_test_own', 'rosdoc2_test_missing'], str(source)) == ['rosdoc2_test_missing']
+    assert mock_imports.missing_own_modules(str(source)) == ['rosdoc2_test_own._compiled']
+
+
 def test_parse_failure():
     assert parse_failure(
         "autodoc: failed to import 'b' from module 'a'; the following exception was raised:\n"
@@ -208,6 +218,19 @@ def test_harden_mock_object():
         mocked.REGISTRY['key'] = 'value'
         del mocked.REGISTRY['key']
         assert mocked.Type | None is not None
+
+        @mocked.define(option=True)
+        class Decorated(mocked.Base):
+            """A docstring."""
+
+            value: int = mocked.field()
+            later: 'Undefined' = None  # noqa: F821
+
+        assert Decorated.__annotations__['value'] is int
+        assert set(Decorated.__annotations__) == {'value', 'later'}
+        # Still a mock, so that it accepts any arguments, and autodoc finds the class.
+        assert Decorated(value=1) is not None
+        assert Decorated.__sphinx_decorator_args__[0].__doc__ == 'A docstring.'
         assert int(-mocked.VALUE * 2 + mocked.OTHER) == 0
         assert not mocked.VALUE > 1
         assert not hasattr(mocked.decorator, '__wrapped__')
