@@ -295,6 +295,10 @@ if rosdoc2_settings.get('enable_autodoc', True):
     if python_src_directory == 'None':
         python_src_directory = None
 
+    # Some packages need these when they are imported.
+    os.environ.setdefault('USER', 'user')
+    mock_imports.find_own_share_directory('{package.name}', '{package_directory}')
+
     # Declared dependencies which are not installed.
     pkgs_to_mock.extend(
         mock_imports.dependencies_to_mock({exec_depends}, python_src_directory))
@@ -324,6 +328,7 @@ if rosdoc2_settings.get('enable_autodoc', True):
 
     autodoc_mock_imports.extend(pkgs_to_mock)
     mock_imports.mock_versions(autodoc_mock_imports)
+    mock_imports.import_circular_modules(python_src_directory, autodoc_mock_imports)
 
     if len(autodoc_mock_imports) > 0:
         joined_imports = "', '".join(autodoc_mock_imports)
@@ -786,6 +791,8 @@ Index
             'package_depends': package_depends,
             'package_licenses': ', '.join(package.licenses),
             'package_version_short': '.'.join(package.version.split('.')[0:2]),
+            'package_directory': esc_backslash(
+                os.path.abspath(os.path.dirname(package.filename))),
             'python_src_directory': esc_backslash(python_src_directory),
             'show_doxygen_html': self.build_context.show_doxygen_html,
             'user_conf_py_filename': esc_backslash(

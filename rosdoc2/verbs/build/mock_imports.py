@@ -25,6 +25,9 @@ VENDOR_DIRECTORY_NAMES = frozenset((
 _PLATFORM_MODULES = frozenset((
     '_msi', '_winapi', 'msilib', 'msvcrt', 'nt', 'winreg', 'winsound'))
 
+# Packages whose import name differs in case from the name of the dependency.
+_QT_NAMES = {name.lower(): name for name in ('PyQt5', 'PyQt6', 'PySide2', 'PySide6')}
+
 _IMPORT_ERRORS = frozenset(('BaseException', 'Exception', 'ImportError', 'ModuleNotFoundError'))
 
 
@@ -162,11 +165,91 @@ def _imported_modules(source):
     root = os.path.dirname(source)
     names = set()
     for path, tree in _parsed_files(source):
-        parts = os.path.relpath(path, root)[:-len('.py')].split(os.sep)
-        is_package = parts[-1] == '__init__'
-        module = '.'.join(parts[:-1] if is_package else parts)
+        module, is_package = _module_name(path, root)
         names.update(_full_module_names(tree, module, is_package))
     return names
+
+
+def _unguarded_from_imports(tree):
+    """Return the ``from ... import`` statements which have no fallback if they fail."""
+    found = []
+    nodes = [tree]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, ast.ImportFrom):
+            found.append(node)
+        elif isinstance(node, ast.Try) and _catches_import_error(node):
+            nodes.extend(node.handlers + node.orelse + node.finalbody)
+        else:
+            nodes.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _imported_members(tree, module, is_package):
+    """Return (package, name) for each name a file imports from its own top level package."""
+    top = module.split('.')[0]
+    parents = module.split('.') if is_package else module.split('.')[:-1]
+    members = set()
+    for node in _unguarded_from_imports(tree):
+        if not node.level:
+            package = node.module
+        elif node.level <= len(parents):
+            base = parents[:len(parents) - node.level + 1]
+            package = '.'.join(base + ([node.module] if node.module else []))
+        else:
+            continue
+        if package.split('.')[0] == top:
+            members.update((package, alias.name) for alias in node.names if alias.name != '*')
+    return members
+
+
+def _defines(tree, package, name):
+    """
+    Check if the ``__init__.py`` of a package may define a name.
+
+    Importing the name from the package itself does not define it.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in (name, '__getattr__'):
+                return True
+        elif isinstance(node, ast.Name):
+            if node.id == name and isinstance(node.ctx, ast.Store):
+                return True
+        elif isinstance(node, ast.Import):
+            if any((a.asname or a.name.split('.')[0]) == name for a in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            itself = not node.module if node.level == 1 else \
+                not node.level and node.module == package
+            for alias in node.names:
+                if alias.name == '*' or (alias.asname or alias.name) == name and not (
+                        itself and alias.name == name):
+                    return True
+    return False
+
+
+def _missing_members(source):
+    """Return the modules without a file which are imported as ``from package import module``."""
+    root = os.path.dirname(source)
+    packages = {}
+    members = set()
+    for path, tree in _parsed_files(source):
+        module, is_package = _module_name(path, root)
+        if is_package:
+            packages[module] = tree
+        members.update(_imported_members(tree, module, is_package))
+    return {
+        f'{package}.{name}' for package, name in members
+        if package in packages and not _defines(packages[package], package, name)
+        and _first_missing(f'{package}.{name}', root)}
+
+
+def _module_name(path, root):
+    """Return the full name of the module in a file, and if it is a package."""
+    parts = os.path.relpath(path, root)[:-len('.py')].split(os.sep)
+    is_package = parts[-1] == '__init__'
+    return '.'.join(parts[:-1] if is_package else parts), is_package
 
 
 def _first_missing(name, root):
@@ -198,7 +281,57 @@ def missing_own_modules(python_src_directory):
     own = os.path.basename(source) + '.'
     missing = {
         _first_missing(name, root) for name in _imported_modules(source) if name.startswith(own)}
-    return sorted(missing - {None})
+    return sorted((missing - {None}) | _missing_members(source))
+
+
+def _circular_modules(source):
+    """Return the modules of a package which import each other, directly or not."""
+    root = os.path.dirname(source)
+    files = {_module_name(path, root)[0]: (path, tree) for path, tree in _parsed_files(source)}
+    imports = {}
+    for module, (path, tree) in files.items():
+        is_package = _module_name(path, root)[1]
+        names = _full_module_names(tree, module, is_package)
+        names |= {f'{p}.{name}' for p, name in _imported_members(tree, module, is_package)}
+        imports[module] = (names & files.keys()) - {module}
+
+    def reached(module):
+        seen = set()
+        pending = [module]
+        while pending:
+            new = imports[pending.pop()] - seen
+            seen |= new
+            pending.extend(new)
+        return seen
+
+    return sorted(module for module in files if module in reached(module))
+
+
+def import_circular_modules(python_src_directory, mocked):
+    """
+    Import the modules of a package which import each other.
+
+    Such modules can often be imported only in a certain order, which autodoc does not know.
+    Those which have been imported once stay available to it.
+
+    :param mocked: names of the modules to mock
+    """
+    if not python_src_directory or not os.path.isdir(python_src_directory):
+        return
+    mock = _find_mock_module()
+    modules = _circular_modules(os.path.abspath(python_src_directory))
+    if mock is None or not modules:
+        return
+    with mock.mock(mocked):
+        # A module which fails may succeed once those after it have been imported.
+        for _ in range(2):
+            failed = []
+            for module in modules:
+                try:
+                    importlib.import_module(module)
+                except (Exception, SystemExit):  # noqa: B902
+                    failed.append(module)  # autodoc reports it if it fails again.
+            modules = failed
 
 
 def is_available(name, package_root=None):
@@ -286,6 +419,10 @@ def dependencies_to_mock(dependencies, python_src_directory=None):
     for dependency in dependencies:
         # Some python dependencies may be dist packages.
         name = dependency.split('python3-')[-1].split('-pip')[0].replace('-', '_')
+        # Parts of Qt have their own packages, such as python3-pyqt5.qtwebengine.
+        name = _QT_NAMES.get(name.split('.')[0], name)
+        if name in to_mock:
+            continue
         if name == own_name:
             # A ROS package with the same name as the Python package being documented.
             continue
@@ -326,6 +463,44 @@ def mock_versions(mocked):
     importlib.metadata.version = version
 
 
+def find_own_share_directory(package_name, package_directory):
+    """
+    Let a package which is not installed find its own share directory, in its source.
+
+    Some packages look for their files when they are imported, and fail without this.
+    """
+    try:
+        import ament_index_python
+        from ament_index_python import packages
+    except ImportError:
+        return  # It will be mocked.
+    installed_directory = packages.get_package_share_directory
+
+    def get_package_share_directory(name, *args, **kwargs):
+        try:
+            return installed_directory(name, *args, **kwargs)
+        except packages.PackageNotFoundError:
+            if name == package_name:
+                return package_directory
+            raise
+
+    # get_package_share_path() uses this function too.
+    packages.get_package_share_directory = get_package_share_directory
+    ament_index_python.get_package_share_directory = get_package_share_directory
+
+
+def _find_mock_module():
+    """Return the module of autodoc with its mock objects, or None."""
+    # The module moved between Sphinx versions. Import it by its full name, since
+    # "from sphinx.ext.autodoc import mock" gives a function of that name instead.
+    for module_name in ('sphinx.ext.autodoc._dynamic._mock', 'sphinx.ext.autodoc.mock'):
+        try:
+            return importlib.import_module(module_name)
+        except ImportError:
+            pass
+    return None
+
+
 def _class_annotations(cls):
     """Return the annotations of a class, or an empty dictionary if they have errors."""
     try:
@@ -345,17 +520,7 @@ def harden_mock_object():
     Without this, ``class A(mocked.Base, option=True)`` or ``mocked.Type | None`` raise,
     and the whole module is left undocumented.
     """
-    # The module moved between Sphinx versions. Import it by its full name, since
-    # "from sphinx.ext.autodoc import mock" gives a function of that name instead.
-    for module_name in ('sphinx.ext.autodoc._dynamic._mock', 'sphinx.ext.autodoc.mock'):
-        try:
-            _mock = importlib.import_module(module_name)
-            break
-        except ImportError:
-            pass
-    else:
-        return
-    mock_class = getattr(_mock, '_MockObject', None)
+    mock_class = getattr(_find_mock_module(), '_MockObject', None)
     if mock_class is None:
         return
 
