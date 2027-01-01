@@ -2,6 +2,8 @@
 
 import importlib
 import importlib.metadata
+import sys
+import types
 
 import pytest
 from rosdoc2.verbs.build import mock_imports
@@ -76,7 +78,7 @@ def test_missing_own_modules(tmp_path):
     (source / 'here.py').write_text('')
     (source / 'built.cpython-312-x86_64-linux-gnu.so').write_text('')
     (source / '_library.pyi').write_text('')  # only type hints
-    (source / 'sub' / '__init__.py').write_text('from ._relative import thing\n')
+    (source / 'sub' / '__init__.py').write_text('from ._relative import name\n')
     (source / 'sub' / 'module.py').write_text(
         'import other.missing\n'
         'import pkg.here, pkg.built, pkg.sub.module\n'
@@ -93,6 +95,75 @@ def test_missing_own_modules(tmp_path):
         '    pass\n')
     assert mock_imports.missing_own_modules(str(source)) == [
         'pkg._absolute', 'pkg._library', 'pkg._parent', 'pkg.generated', 'pkg.sub._relative']
+
+
+def test_missing_own_modules_imported_as_names(tmp_path):
+    source = tmp_path / 'pkg'
+    (source / 'sub').mkdir(parents=True)
+    (source / '__init__.py').write_text(
+        'from . import _native, here\n'
+        'from pkg import _absolute\n'
+        'from .here import imported\n'
+        'assigned = 1\n'
+        'def function():\n'
+        '    pass\n'
+        'try:\n'
+        '    from . import _optional\n'
+        'except ImportError:\n'
+        '    _optional = None\n')
+    (source / 'here.py').write_text(
+        'from . import _other, assigned, function, imported, sub\n')
+    (source / 'sub' / '__init__.py').write_text('from .unknown import *\n')
+    (source / 'sub' / 'module.py').write_text('from . import from_star\n')
+    assert mock_imports.missing_own_modules(str(source)) == [
+        'pkg._absolute', 'pkg._native', 'pkg._other', 'pkg.sub.unknown']
+
+
+def test_import_circular_modules(tmp_path, monkeypatch):
+    source = tmp_path / 'rosdoc2_test_circular'
+    source.mkdir()
+    (source / '__init__.py').write_text('')
+    # Importing 'a' first fails, as 'b' then needs a name which 'a' does not have yet.
+    (source / 'a.py').write_text(
+        'import rosdoc2_test_mocked\nfrom .b import B\nclass A:\n    pass\n')
+    (source / 'b.py').write_text('class B:\n    pass\nfrom .a import A\n')
+    (source / 'alone.py').write_text('from .a import A\nraise SystemExit(1)\n')
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert mock_imports._circular_modules(str(source)) == [
+        'rosdoc2_test_circular.a', 'rosdoc2_test_circular.b']
+    with pytest.raises(ImportError):
+        importlib.import_module('rosdoc2_test_circular.a')
+    try:
+        mock_imports.import_circular_modules(str(source), ['rosdoc2_test_mocked'])
+        assert importlib.import_module('rosdoc2_test_circular.a').B.__name__ == 'B'
+        assert 'rosdoc2_test_circular.alone' not in sys.modules
+        assert 'rosdoc2_test_mocked' not in sys.modules
+    finally:
+        for name in [n for n in sys.modules if n.startswith('rosdoc2_test_circular')]:
+            del sys.modules[name]
+
+
+def test_find_own_share_directory(monkeypatch):
+    class PackageNotFoundError(KeyError):
+        pass
+
+    def get_package_share_directory(name):
+        if name != 'installed':
+            raise PackageNotFoundError(name)
+        return '/installed'
+
+    index = types.ModuleType('ament_index_python')
+    index.packages = types.ModuleType('ament_index_python.packages')
+    index.packages.PackageNotFoundError = PackageNotFoundError
+    index.packages.get_package_share_directory = get_package_share_directory
+    monkeypatch.setitem(sys.modules, 'ament_index_python', index)
+    monkeypatch.setitem(sys.modules, 'ament_index_python.packages', index.packages)
+    mock_imports.find_own_share_directory('own', '/source/own')
+    for module in (index, index.packages):
+        assert module.get_package_share_directory('own') == '/source/own'
+        assert module.get_package_share_directory('installed') == '/installed'
+        with pytest.raises(PackageNotFoundError):
+            module.get_package_share_directory('other')
 
 
 def test_missing_submodules(tmp_path, monkeypatch):
@@ -134,6 +205,13 @@ def test_dependencies_to_mock(tmp_path, monkeypatch):
     assert mock_imports.dependencies_to_mock(
         ['python3-yaml', 'rosdoc2-test-missing', 'rosdoc2_test_raises']
     ) == ['rosdoc2_test_missing', 'rosdoc2_test_raises']
+
+
+def test_qt_dependencies_to_mock(monkeypatch):
+    monkeypatch.setattr(mock_imports, 'is_available', lambda name, root: False)
+    assert mock_imports.dependencies_to_mock(
+        ['python3-pyqt5', 'python3-pyqt5.qtwebengine', 'python3-pyqt6', 'python3-pyqtgraph']
+    ) == ['PyQt5', 'PyQt6', 'pyqtgraph']
 
 
 def test_dependency_named_as_own_package(tmp_path, monkeypatch):
